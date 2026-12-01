@@ -1175,6 +1175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         systemDNSItem?.toolTip = "Uses the configured system DNS server when the VM starts. Restart Xe Launcher after connecting or disconnecting WireGuard to refresh it."
         customDNSItem = dnsMenu.addItem(withTitle: "Custom…", action: #selector(useCustomDNSAction), keyEquivalent: "")
         dnsItem.submenu = dnsMenu
+        dnsItem.isHidden = true
         menu.addItem(dnsItem)
         self.dnsItem = dnsItem
         let storageFolderItem = NSMenuItem(title: "Compose Storage Folder…", action: #selector(changeStorageFolderAction), keyEquivalent: "")
@@ -1529,6 +1530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         openAppDataFolderSeparator?.isHidden = !optionHeld
         advancedItemsSeparator?.isHidden = !optionHeld
         localAppPortsItem?.isHidden = !optionHeld
+        dnsItem?.isHidden = !optionHeld
         composeStorageFolderItem?.isHidden = !optionHeld
         containerMemoryItem?.isHidden = !optionHeld
         containerCPUItem?.isHidden = !optionHeld
