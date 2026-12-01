@@ -1,7 +1,7 @@
 import AppKit
 import LauncherMaintenance
 
-/// Exercise the Quit Now handoff after async settings work without
+/// Exercise the settings restart termination handoff after async work without
 /// starting the launcher's services or touching the user's VM and settings.
 @MainActor
 final class TerminationDelegate: NSObject, NSApplicationDelegate {
@@ -16,7 +16,7 @@ final class TerminationDelegate: NSObject, NSApplicationDelegate {
             _exit(1)
         }
         Task { @MainActor in
-            // Settings can reach Quit Now after awaiting other work.
+            // Settings restarts reach termination after awaiting helper scheduling.
             await Task.yield()
             ApplicationTermination.request()
             taskReturned = true

@@ -13,7 +13,7 @@ struct DNSConfiguration: Equatable, Sendable {
 
     init(settings: [String: Any]?) throws {
         let rawMode = settings?[Self.modeKey]
-        if rawMode == nil { mode = .system }
+        if rawMode == nil { mode = .custom }
         else if let text = rawMode as? String, let parsed = Mode(rawValue: text) { mode = parsed }
         else { throw ContainerBuildTools.Failure("Invalid DNS mode in launcher settings. Choose System or Custom DNS from the menu.") }
         if let server = settings?[Self.serverKey] {

@@ -143,7 +143,7 @@ enum LauncherSetup {
         let currentPath = state.stringSetting(settingKey)
         let panel = NSOpenPanel()
         panel.title = "Choose Compose storage folder"
-        panel.message = "Existing projects are not moved. The selected folder will be used after you reopen Xe Launcher."
+        panel.message = "Existing projects are not moved. The selected folder will be used after restarting Xe Launcher."
         panel.prompt = "Use This Folder"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

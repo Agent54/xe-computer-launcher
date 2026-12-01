@@ -1169,7 +1169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         portsItem.isHidden = true
         menu.addItem(portsItem)
         localAppPortsItem = portsItem
-        let dnsItem = NSMenuItem(title: "DNS: System", action: nil, keyEquivalent: "")
+        let dnsItem = NSMenuItem(title: "DNS: \(DNSConfiguration.defaultCustomServer)", action: nil, keyEquivalent: "")
         let dnsMenu = NSMenu()
         systemDNSItem = dnsMenu.addItem(withTitle: "System", action: #selector(useSystemDNSAction), keyEquivalent: "")
         systemDNSItem?.toolTip = "Uses the configured system DNS server when the VM starts. Restart Xe Launcher after connecting or disconnecting WireGuard to refresh it."
@@ -1534,7 +1534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         containerCPUItem?.isHidden = !optionHeld
         containerDiskItem?.isHidden = !optionHeld
         restartVMItem?.isHidden = !optionHeld
-        restartXeItem?.isHidden = !optionHeld
+        restartXeItem?.isHidden = !optionHeld && !settingsRestartRequired
         uninstallItem?.isHidden = !optionHeld
         updateChannelItem?.isHidden = !optionHeld
         statusItem?.menu?.update()
@@ -1600,6 +1600,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         containerCPUItem?.title = "Container VM CPUs: \(vmResources.cpus)…"
         containerDiskItem?.title = "Container VM Disk Size: \(vmResources.diskGiB(preserving: ContainerRuntimePresentation.shared.snapshot.vmResources?.diskCapacityGiB)) GiB…"
         restartVMItem?.isEnabled = containerVMSettingsTask == nil
+        restartXeItem?.isHidden = !isOptionKeyHeld && !settingsRestartRequired
+        restartXeItem?.isEnabled = maintenanceHandoff == nil && maintenancePreparationTask == nil
 
         refreshEnvironmentMenu()
 
@@ -1724,6 +1726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     @objc private func changeLocalAppPortsAction() {
+        guard !isPreparingForTermination, maintenanceHandoff == nil, maintenancePreparationTask == nil else { return }
         guard LauncherSetup.changePortChoice() else { return }
         settingsRestartRequired = true
         renderMenuLabels()
@@ -1731,6 +1734,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     @objc private func changeStorageFolderAction() {
+        guard !isPreparingForTermination, maintenanceHandoff == nil, maintenancePreparationTask == nil else { return }
         guard LauncherSetup.changeStorageFolder() else { return }
         settingsRestartRequired = true
         renderMenuLabels()
@@ -1741,7 +1745,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func useCustomDNSAction() { changeDNSMode(.custom) }
 
     private func changeDNSMode(_ mode: DNSConfiguration.Mode) {
-        guard !isPreparingForTermination, DNSSettings.change(to: mode) else { return }
+        guard !isPreparingForTermination, maintenanceHandoff == nil, maintenancePreparationTask == nil,
+              DNSSettings.change(to: mode) else { return }
         settingsRestartRequired = true
         renderMenuLabels()
         showSettingsRestartAlert()
@@ -1932,14 +1937,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         }
     }
 
-    private func showSettingsRestartAlert() {
+    static func settingsRestartAlert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Restart Xe Launcher to Apply Changes"
-        alert.informativeText = "Your launcher settings are saved. Changes apply when you quit and reopen Xe Launcher. Restarting interrupts all containers in the shared VM."
-        alert.addButton(withTitle: "Quit Now")
+        alert.informativeText = "Your launcher settings are saved. Changes apply after restarting Xe Launcher. Restarting interrupts all containers in the shared VM."
+        alert.addButton(withTitle: "Restart Now")
         alert.addButton(withTitle: "Later")
+        return alert
+    }
+
+    private func showSettingsRestartAlert() {
+        let alert = Self.settingsRestartAlert()
         NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { ApplicationTermination.request() }
+        if alert.runModal() == .alertFirstButtonReturn { restartXeAction() }
     }
 
     @objc private func darcOverrideURLAction() {
@@ -2267,7 +2277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func restartXeAction() {
         guard !isPreparingForTermination, maintenanceHandoff == nil, maintenancePreparationTask == nil else { return }
         do { prepareMaintenance(try ApplicationMaintenance.prepare(.restart)) }
-        catch { NSAlert(error: error).runModal(); return }
+        catch {
+            NSApp.activate(ignoringOtherApps: true)
+            NSAlert(error: error).runModal()
+            return
+        }
     }
 
     @objc private func uninstallAction() {
@@ -2294,7 +2308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func prepareMaintenance(_ request: ApplicationMaintenance.Request) {
         // A helper failure at this stage leaves the live launcher untouched.
         maintenancePreparationTask = Task {
-            defer { maintenancePreparationTask = nil }
+            defer {
+                maintenancePreparationTask = nil
+                renderMenuLabels()
+            }
             do {
                 let handoff = try await ApplicationMaintenance.schedule(request)
                 guard !isPreparingForTermination else { handoff.cancel(); return }
@@ -2302,9 +2319,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 ApplicationTermination.request()
             } catch {
                 guard !Task.isCancelled, !isPreparingForTermination else { return }
+                NSApp.activate(ignoringOtherApps: true)
                 NSAlert(error: error).runModal()
             }
         }
+        renderMenuLabels()
     }
 
     @objc private func quitAction() {
