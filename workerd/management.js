@@ -15,6 +15,7 @@ function isDaemonIndependentComposeRoute(pathname, method) {
   if (['/v1.24/', '/v1.24/_ping', '/v1.24/repos/checkout'].includes(pathname)) return true;
   if (method === 'GET' && (
     pathname === '/v1.24/builds' ||
+    pathname === '/v1.24/builds/stream' ||
     /^\/v1\.24\/builds\/[^/]+\/stream$/.test(pathname) ||
     /^\/v1\.24\/watch\/[^/]+$/.test(pathname)
   )) return true;

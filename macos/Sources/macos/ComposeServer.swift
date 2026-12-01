@@ -120,7 +120,9 @@ final class ComposeServer {
         child.executableURL = executableURL
         child.arguments = [
             "--no-classic-builder", "serve", "--socket", socketURL.path,
-            "--guest-stacks-path", SmolVMSetup.guestStacksDirectory, stacksURL.path,
+            "--guest-stacks-path", SmolVMSetup.guestStacksDirectory,
+            "--guest-allow-path", SmolVMSetup.guestWorkspacesDirectory,
+            stacksURL.path,
         ]
         child.currentDirectoryURL = stacksURL
         var environment = ProcessInfo.processInfo.environment
@@ -133,6 +135,7 @@ final class ComposeServer {
         environment.merge(builderEnvironment) { _, managed in managed }
         environment["HOME"] = NSHomeDirectory()
         environment["STACKS_PATH"] = stacksURL.path
+        environment["XE_WORKSPACES_PATH"] = SmolVMSetup.guestWorkspacesDirectory
         environment["HOST_UID"] = String(getuid())
         environment["HOST_GID"] = String(getgid())
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

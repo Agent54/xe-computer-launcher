@@ -12,6 +12,7 @@ enum SmolVMSetup {
     static let dockerSocketURL = SmolVMPaths.socketsURL.appendingPathComponent("docker.sock")
     static let routerSocketURL = SmolVMPaths.socketsURL.appendingPathComponent("workerd.sock")
     static let guestStacksDirectory = "/stacks"
+    static let guestWorkspacesDirectory = "/storage/workspaces"
     static let runtimeFormat = "xe-launcher-1"
 
     static func imageRevision(from metadata: String) throws -> String {
@@ -108,9 +109,24 @@ enum SmolVMSetup {
         ExternalState.shared.appendLog("runtime", "SmolVM workload launched after \(startedAt.duration(to: .now)); waiting for Docker API")
         let dockerWaitStartedAt = ContinuousClock.now
         try await waitForDocker()
+        try await ensureGuestWorkspacesDirectory(client: client)
         ExternalState.shared.appendLog("runtime", "Docker API ready after \(dockerWaitStartedAt.duration(to: .now)) (total startup \(startedAt.duration(to: .now)))")
 
         return SmolVMStartupResult(machineName: machineName, dockerSocketURL: dockerSocketURL)
+    }
+
+    private static func ensureGuestWorkspacesDirectory(client: SmolVMClient) async throws {
+        // Ensure existing VMs built before start-services.sh created the directory
+        // also have the VM-local workspaces root outside /stacks.
+        let dir = guestWorkspacesDirectory
+        _ = try await client.execute(
+            in: machineName,
+            command: [
+                "/bin/sh", "-ec",
+                "mkdir -p '\(dir)' && chown 1000:1000 '\(dir)' && chmod 0775 '\(dir)'",
+            ],
+            timeout: "15s"
+        )
     }
 
     private static func waitForDocker() async throws {

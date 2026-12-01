@@ -13,6 +13,9 @@ stop() {
     wait "$docker_pid" 2>/dev/null || :
 }
 trap 'stop; exit 0' TERM INT
+mkdir -p /storage/workspaces
+chown 1000:1000 /storage/workspaces
+chmod 0775 /storage/workspaces
 /opt/xe/guest-worker/start-router.sh &
 router_pid=$!
 /usr/local/bin/dockerd-entrypoint.sh "$@" &

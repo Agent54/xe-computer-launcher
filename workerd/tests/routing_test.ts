@@ -374,12 +374,12 @@ Deno.test('Compose management answers during boot without contacting a stalled D
   assert.equal((await (await management.fetch(new Request('http://compose-ui.localhost/v1.24/runtime-status'), env)).json()).phase, 'stopped');
 
   const available = { ...env, COMPOSE: { fetch: () => { forwarded++; return Promise.resolve(Response.json({ ok: true })); } } };
-  for (const path of ['', '_ping', 'repos/checkout', 'builds', 'builds/1/stream', 'watch/demo']) {
+  for (const path of ['', '_ping', 'repos/checkout', 'builds', 'builds/stream', 'builds/1/stream', 'watch/demo']) {
     assert.equal((await management.fetch(new Request(`http://compose-ui.localhost/v1.24/${path}`), available)).status, 200, path);
   }
   // Host-only build and watch streams remain readable even while Docker is degraded or restarting.
   runtime = { phase: 'degraded', message: 'Docker is not responding; waiting…', reason: 'docker_unavailable' };
-  for (const path of ['builds', 'builds/2/stream', 'watch/demo']) {
+  for (const path of ['builds', 'builds/stream', 'builds/2/stream', 'watch/demo']) {
     assert.equal((await management.fetch(new Request(`http://compose-ui.localhost/v1.24/${path}`), available)).status, 200, path);
   }
   assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 503);
@@ -388,7 +388,7 @@ Deno.test('Compose management answers during boot without contacting a stalled D
   assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 200);
   runtime = { phase: 'healthy', message: 'Container runtime ready' };
   assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 200);
-  assert.equal(forwarded, 11);
+  assert.equal(forwarded, 13);
 });
 
 Deno.test('browser app requests show the runtime loader until Compose and the VM recover', async t => {

@@ -58,6 +58,11 @@ symlink targets. **Compose files are still trusted host input:** env files,
 includes and build contexts can read outside the shared folder. These path
 checks are not a sandbox for untrusted projects.
 
+Agent harnesses use a separate VM-local workspaces directory at
+`/storage/workspaces` on the VM's persistent ext4 disk (outside `/stacks`),
+allowed through Compose via `--guest-allow-path /storage/workspaces` and
+bind-mounted into containers at `/workspace`.
+
 Launcher state, browser profiles and VM disks live under
 `~/Library/Application Support/dev.xe.computer`, separately from projects.
 Changing the Compose folder does not migrate existing projects. VM disks can
