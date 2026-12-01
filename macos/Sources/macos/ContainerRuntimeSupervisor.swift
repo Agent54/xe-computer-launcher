@@ -186,7 +186,7 @@ actor ContainerRuntimeSupervisor {
         startMachine: @escaping StartMachine = { try await SmolVMSetup.start() },
         stopMachine: @escaping StopMachine = { try await SmolVMSetup.stop() },
         probeDocker: @escaping ProbeDocker = {
-            await UnixSocketHTTP.isReady(at: SmolVMSetup.dockerSocketURL, timeout: .milliseconds(750))
+            await UnixSocketHTTP.isReady(at: SmolVMSetup.dockerSocketURL, timeout: .seconds(5))
         },
         readDiagnostics: @escaping ReadDiagnostics = {
             try await SmolVMClient.shared.machineStatus(named: SmolVMSetup.machineName)

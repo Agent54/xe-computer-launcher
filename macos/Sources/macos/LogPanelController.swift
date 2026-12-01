@@ -5,12 +5,14 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
     private let textView = NSTextView()
     private let logStore: SystemLogStore
     private let earlierButton = NSButton()
+    private let clearButton = NSButton()
     private let issuesFilter = NSButton(checkboxWithTitle: "Warnings & Errors Only", target: nil, action: nil)
     private static let pageSize = 160
     private static let liveLimit = 480
     private static let liveCharacterLimit = 256 * 1024
     private var liveTask: Task<Void, Never>?
     private var liveCursor: UInt64 = 0
+    private var clearedAfterID: UInt64 = 0
     private var liveUpdateDeferred = false
     private var currentSources: Set<String>?
     private var displayed: [SystemLogStore.Entry] = []
@@ -76,15 +78,18 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
         }
         window?.contentView?.layoutSubtreeIfNeeded()
         let updated = prepareContents(showingIssues: showingIssues)
+        NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
         window?.orderFrontRegardless()
         if updated { textView.scrollToEndOfDocument(nil) }
     }
 
     @discardableResult
     func prepareContents(showingIssues: Bool) -> Bool {
-        let filterChanged = showingIssues && (currentSources != nil || issuesFilter.state != .on)
+        let filterChanged = showingIssues && (currentSources != nil || issuesFilter.state != .on || clearedAfterID != 0)
         if showingIssues {
+            clearedAfterID = 0
             currentSources = nil
             segmentedControl.selectedSegment = 0
             issuesFilter.state = .on
@@ -151,6 +156,16 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
         earlierButton.isEnabled = false
         contentView.addSubview(earlierButton)
 
+        clearButton.title = "Clear"
+        clearButton.bezelStyle = .rounded
+        clearButton.keyEquivalent = "k"
+        clearButton.keyEquivalentModifierMask = [.command]
+        clearButton.toolTip = "Clear displayed logs (⌘K)"
+        clearButton.target = self
+        clearButton.action = #selector(clearLogs)
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(clearButton)
+
         issuesFilter.target = self
         issuesFilter.action = #selector(issuesFilterChanged)
         issuesFilter.sendAction(on: .leftMouseDown)
@@ -167,6 +182,8 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
             scrollView.bottomAnchor.constraint(equalTo: earlierButton.topAnchor, constant: -8),
             earlierButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
             earlierButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            clearButton.leadingAnchor.constraint(equalTo: earlierButton.trailingAnchor, constant: 8),
+            clearButton.centerYAnchor.constraint(equalTo: earlierButton.centerYAnchor),
             issuesFilter.centerYAnchor.constraint(equalTo: earlierButton.centerYAnchor),
             issuesFilter.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8)
         ])
@@ -181,6 +198,21 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
 
     @objc private func loadEarlier() { loadHistory() }
 
+    @objc func clearLogs() {
+        historyTask?.cancel()
+        historyTask = nil
+        historyGeneration += 1
+        let (_, latestCursor) = logStore.recentPage(after: liveCursor, limit: 1, sources: nil, minimumSeverity: .info)
+        clearedAfterID = max(clearedAfterID, latestCursor)
+        liveCursor = clearedAfterID
+        liveUpdateDeferred = false
+        displayLimit = Self.liveLimit
+        characterLimit = Self.liveCharacterLimit
+        displayed = []
+        render([], edit: .replace, keepBottom: true)
+        earlierButton.isEnabled = clearedAfterID > 0
+    }
+
     @objc private func issuesFilterChanged() { showRecentLogs() }
 
     private var minimumSeverity: SystemLogSeverity { issuesFilter.state == .on ? .warning : .info }
@@ -189,7 +221,7 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
         historyTask?.cancel()
         historyTask = nil
         historyGeneration += 1
-        let (page, cursor) = logStore.recentPage(limit: Self.pageSize, sources: currentSources, minimumSeverity: minimumSeverity)
+        let (page, cursor) = logStore.recentPage(after: clearedAfterID, limit: Self.pageSize, sources: currentSources, minimumSeverity: minimumSeverity)
         liveCursor = cursor
         liveUpdateDeferred = false
         displayLimit = Self.liveLimit
@@ -198,7 +230,7 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
         render(page.entries, edit: .replace, keepBottom: true)
         earlierButton.isEnabled = page.hasEarlier || (displayed.first.map { $0.id > 1 } ?? (cursor > 0))
         // Only ask disk for the first page if there was nothing to paint from memory.
-        if displayed.isEmpty && cursor > 0 { loadHistory(initial: true) }
+        if displayed.isEmpty && clearedAfterID == 0 && cursor > 0 { loadHistory(initial: true) }
     }
 
     private func loadHistory(initial: Bool = false) {
@@ -269,7 +301,7 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
             historyGeneration += 1
             displayLimit = Self.liveLimit
             characterLimit = Self.liveCharacterLimit
-            let (tail, tailCursor) = logStore.recentPage(limit: Self.liveLimit, sources: currentSources, minimumSeverity: minimumSeverity)
+            let (tail, tailCursor) = logStore.recentPage(after: clearedAfterID, limit: Self.liveLimit, sources: currentSources, minimumSeverity: minimumSeverity)
             displayed = tail.entries
             liveCursor = tailCursor
             earlierButton.isEnabled = true

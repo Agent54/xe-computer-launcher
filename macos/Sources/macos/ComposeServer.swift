@@ -53,7 +53,7 @@ final class ComposeServer {
         stacksURL: URL = ComposeServerPaths.stacksURL,
         socketURL: URL = ComposeServerPaths.socketURL,
         probe: @escaping @MainActor @Sendable (URL) async -> Bool = {
-            await UnixSocketHTTP.isReady(at: $0, timeout: .milliseconds(750))
+            await UnixSocketHTTP.isReady(at: $0, timeout: .seconds(5))
         },
         prepareBuilder: @escaping @MainActor @Sendable (URL) async throws -> [String: String] = { socket in
             try await ContainerBuildTools.prepareHost(

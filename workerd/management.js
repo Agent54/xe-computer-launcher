@@ -11,6 +11,16 @@ const mimeTypes = {
 };
 const maintenanceCompletions = new WeakMap();
 
+function isDaemonIndependentComposeRoute(pathname, method) {
+  if (['/v1.24/', '/v1.24/_ping', '/v1.24/repos/checkout'].includes(pathname)) return true;
+  if (method === 'GET' && (
+    pathname === '/v1.24/builds' ||
+    /^\/v1\.24\/builds\/[^/]+\/stream$/.test(pathname) ||
+    /^\/v1\.24\/watch\/[^/]+$/.test(pathname)
+  )) return true;
+  return false;
+}
+
 export default {
   async fetch(request, env) {
     const error = (message, status, headers = {}) => routingErrorResponse(request, message, {
@@ -97,10 +107,13 @@ export default {
     if (/^\/v1\.24\//.test(url.pathname)) {
       // Docker's Unix-socket bridge exists before dockerd can answer requests.
       // Do not leave callers waiting on it during boot or VM recovery. Compose's
-      // schema, ping and repository checkout are independent of the daemon.
-      if (!['/v1.24/', '/v1.24/_ping', '/v1.24/repos/checkout'].includes(url.pathname)) {
+      // schema, ping, repository checkout, and in-memory build/watch streams
+      // are served on the host independently of the daemon.
+      if (!isDaemonIndependentComposeRoute(url.pathname, request.method)) {
         const runtime = await readRuntimeStatus(env);
-        if (runtime.phase !== 'healthy') return await runtimeUnavailable(env, { runtime });
+        const dockerResponding = runtime.phase === 'healthy' ||
+          (runtime.phase === 'degraded' && runtime.reason === 'router_unavailable');
+        if (!dockerResponding) return await runtimeUnavailable(env, { runtime });
       }
       const headers = new Headers(request.headers);
       // Browser credentials do not belong to the local Compose API.

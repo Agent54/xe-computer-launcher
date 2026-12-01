@@ -343,7 +343,7 @@ Deno.test('runtime failures are enriched only while the supervisor reports an ou
 });
 
 Deno.test('Compose management answers during boot without contacting a stalled Docker backend', async () => {
-  let runtime = { phase: 'starting', message: 'Starting container runtime…' };
+  let runtime: { phase: string; message: string; reason?: string | null } = { phase: 'starting', message: 'Starting container runtime…' };
   let forwarded = 0;
   const env = {
     RUNTIME_STATUS: { fetch: () => Promise.resolve(Response.json(runtime)) },
@@ -374,12 +374,21 @@ Deno.test('Compose management answers during boot without contacting a stalled D
   assert.equal((await (await management.fetch(new Request('http://compose-ui.localhost/v1.24/runtime-status'), env)).json()).phase, 'stopped');
 
   const available = { ...env, COMPOSE: { fetch: () => { forwarded++; return Promise.resolve(Response.json({ ok: true })); } } };
-  for (const path of ['', '_ping', 'repos/checkout']) {
-    assert.equal((await management.fetch(new Request(`http://compose-ui.localhost/v1.24/${path}`), available)).status, 200);
+  for (const path of ['', '_ping', 'repos/checkout', 'builds', 'builds/1/stream', 'watch/demo']) {
+    assert.equal((await management.fetch(new Request(`http://compose-ui.localhost/v1.24/${path}`), available)).status, 200, path);
   }
+  // Host-only build and watch streams remain readable even while Docker is degraded or restarting.
+  runtime = { phase: 'degraded', message: 'Docker is not responding; waiting…', reason: 'docker_unavailable' };
+  for (const path of ['builds', 'builds/2/stream', 'watch/demo']) {
+    assert.equal((await management.fetch(new Request(`http://compose-ui.localhost/v1.24/${path}`), available)).status, 200, path);
+  }
+  assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 503);
+  // Router degradation does not mean Docker is down.
+  runtime = { phase: 'degraded', message: 'Application routing is unavailable; Docker is responding.', reason: 'router_unavailable' };
+  assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 200);
   runtime = { phase: 'healthy', message: 'Container runtime ready' };
   assert.equal((await management.fetch(new Request('http://compose-ui.localhost/v1.24/ls'), available)).status, 200);
-  assert.equal(forwarded, 4);
+  assert.equal(forwarded, 11);
 });
 
 Deno.test('browser app requests show the runtime loader until Compose and the VM recover', async t => {

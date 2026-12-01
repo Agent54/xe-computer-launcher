@@ -34,6 +34,9 @@ case "${1:-}" in
         "$buildx" create --name xe --node xe0 "$@" --driver docker-container \
             --driver-opt "image=$image_id" --driver-opt restart-policy=no \
             --driver-opt default-load=true --buildkitd-config "$resources/buildkitd.toml" "$DOCKER_HOST" </dev/null >&2
+        # Bootstrap while holding xe-prepare.lock so concurrent builds do not
+        # race to create or start buildx_buildkit_xe0.
+        "$buildx" inspect --bootstrap xe </dev/null >/dev/null
         exit 0
         ;;
 esac
