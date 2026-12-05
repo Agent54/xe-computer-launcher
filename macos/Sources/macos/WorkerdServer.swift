@@ -130,6 +130,7 @@ final class WorkerdServer {
     private let maintenanceSocketURL: URL
     private let dockerSocketURL: URL
     private let cdpSocketURL: URL
+    private let xeConnectSocketURL: URL
     private let managementPort: UInt16
     private let routingPort: UInt16
     private let tlsPort: UInt16
@@ -154,6 +155,7 @@ final class WorkerdServer {
          maintenanceSocketURL: URL = ContainerMaintenanceServer.socketURL,
          dockerSocketURL: URL = SmolVMSetup.dockerSocketURL,
          cdpSocketURL: URL = URL(fileURLWithPath: ExternalState.cdpSocketPath),
+         xeConnectSocketURL: URL = RuntimeSocketPaths.shared.xeConnectSocketURL,
          managementPort: UInt16 = 8094, routingPort: UInt16 = WorkerdPorts.defaultHTTP,
          tlsPort: UInt16 = WorkerdPorts.defaultHTTPS,
          acquirePrivilegedSockets: @escaping @Sendable () async throws -> PrivilegedPortSockets = { try await PrivilegedPortService.acquire() },
@@ -170,6 +172,7 @@ final class WorkerdServer {
         self.maintenanceSocketURL = maintenanceSocketURL
         self.dockerSocketURL = dockerSocketURL
         self.cdpSocketURL = cdpSocketURL
+        self.xeConnectSocketURL = xeConnectSocketURL
         self.managementPort = managementPort
         self.routingPort = routingPort
         self.tlsPort = tlsPort
@@ -266,6 +269,9 @@ final class WorkerdServer {
             "--external-addr", "maintenance=unix:\(maintenanceSocketURL.path)",
             "--external-addr", "router=unix:\(routerSocketURL.path)",
             "--external-addr", "cdp=unix:\(cdpSocketURL.path)",
+            // Only the Compose UI admin route reaches this; the socket exists while
+            // the Xe Connect preview runs, otherwise the route answers 503.
+            "--external-addr", "xe-connect=unix:\(xeConnectSocketURL.path)",
             "--external-addr", "ui-tls=unix:\(uiSocketURL.path)"]
         if privilegedSockets != nil {
             workerArguments += ["--socket-fd", "ingest=3", "--socket-fd", "tls=4"]

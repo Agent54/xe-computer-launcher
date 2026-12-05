@@ -418,6 +418,7 @@ try {
     '--external-addr', `compose=unix:${composePath}`, '--external-addr', `router=unix:${routerPath}`,
     '--external-addr', `docker=unix:${dockerPath}`,
     '--external-addr', `maintenance=unix:${join(root, 'maintenance.sock')}`,
+    '--external-addr', `xe-connect=unix:${join(root, 'xe-connect.sock')}`,
     '--external-addr', `cdp=unix:${cdpPath}`,
     '--external-addr', `ui-tls=unix:${uiSocketPath}`]);
   const guestPath = packaged ? join(root, 'guest-worker.bin') : join(workerDir, 'Runtime/vm/config.capnp');

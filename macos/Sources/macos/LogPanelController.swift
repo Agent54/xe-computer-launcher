@@ -21,7 +21,7 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
     private var displayLimit = liveLimit
     private var characterLimit = liveCharacterLimit
     private var segmentedControl: NSSegmentedControl!
-    private let tabSources: [Set<String>?] = [nil, ["launcher"], ["runtime", "smolvm", "docker", "maintenance", "routing", "workerd"], ["browser"], ["app_shim"], ["compose"]]
+    private let tabSources: [Set<String>?] = [nil, ["launcher"], ["runtime", "smolvm", "docker", "maintenance", "routing", "workerd", "xe-connect"], ["browser"], ["app_shim"], ["compose"]]
     private let tabLabels = ["All", "Xe Launcher", "Runtime", "Browser", "App Shim", "Compose"]
 
     private static let sourceColors: [String: NSColor] = [
@@ -32,7 +32,8 @@ final class LogPanelController: NSWindowController, NSWindowDelegate {
         "runtime": .systemTeal,
         "docker": .systemBlue,
         "smolvm": .systemTeal,
-        "maintenance": .systemTeal
+        "maintenance": .systemTeal,
+        "xe-connect": .systemIndigo
     ]
 
     private static let timestampFormatter: DateFormatter = {

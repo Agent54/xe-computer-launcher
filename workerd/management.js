@@ -22,6 +22,44 @@ function isDaemonIndependentComposeRoute(pathname, method) {
   return false;
 }
 
+const xeConnectPath = /^\/_xe(?:\/|$)/;
+// The agent's own bearer token (held only by its UI) authorizes these calls.
+const xeConnectRequestHeaders = ['authorization', 'content-type', 'accept'];
+
+/** Proxy the xe-connect admin UI and control API to the agent's private Unix socket. */
+async function xeConnectResponse(request, env, url, error) {
+  // Never let another website drive pairing, even with a leaked token.
+  if ((request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) ||
+      request.headers.get('Sec-Fetch-Site') === 'cross-site') {
+    return error('Forbidden', 403);
+  }
+  if (!env.XE_CONNECT) return error('Not found', 404);
+  const headers = new Headers();
+  for (const name of xeConnectRequestHeaders) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+  // xe-connect serves control routes only for a localhost Host. Cookies,
+  // forwarded headers and the browser's origin never reach the agent.
+  const target = new Request(`http://localhost${url.pathname}${url.search}`, {
+    method: request.method, headers, body: hasBody ? request.body : undefined, redirect: 'manual',
+  });
+  let response;
+  try { response = await env.XE_CONNECT.fetch(target); }
+  catch {
+    return routingErrorResponse(request,
+      'Xe Connect is not running. Hold Option, open the Xe Launcher menu and choose Xe Connect… to start it.', {
+        status: 503, source: 'Xe Connect', code: 'xe_connect_unavailable',
+      });
+  }
+  const resultHeaders = new Headers(response.headers);
+  resultHeaders.set('Cache-Control', 'no-store');
+  resultHeaders.delete('set-cookie');
+  resultHeaders.delete('access-control-allow-origin');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: resultHeaders });
+}
+
 export default {
   async fetch(request, env) {
     const error = (message, status, headers = {}) => routingErrorResponse(request, message, {
@@ -34,6 +72,7 @@ export default {
          request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
       return error('Forbidden', 403);
     }
+    if (xeConnectPath.test(url.pathname)) return await xeConnectResponse(request, env, url, error);
     if (url.pathname === '/v1.24/runtime-status' && request.method === 'GET') {
       return Response.json(await readRuntimeStatus(env), { headers: { 'Cache-Control': 'no-store' } });
     }

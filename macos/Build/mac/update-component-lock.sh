@@ -163,6 +163,15 @@ case "$component" in
         primary_asset="$(lock_value COMPOSE_UI_ASSET "$repository_root/$lock_file")"
         build_target="compose-ui"
         ;;
+    xe-connect)
+        display_name="Xe Connect"
+        repository="$(lock_value XE_CONNECT_GITHUB_REPOSITORY "$repository_root/macos/XeConnect.lock")"
+        lock_file="macos/XeConnect.lock"
+        current_tag="$(lock_value XE_CONNECT_RELEASE_TAG "$repository_root/$lock_file")"
+        tag_pattern='^int-[0-9]+-[0-9a-f]+$'
+        primary_asset="$(lock_value XE_CONNECT_ASSET "$repository_root/$lock_file")"
+        build_target="xe-connect"
+        ;;
     smolvm)
         display_name="SmolVM"
         repository="$(lock_value SMOLVM_GITHUB_REPOSITORY "$repository_root/macos/SmolVM.lock")"
@@ -304,6 +313,17 @@ case "$component" in
         verify_published_checksum "$repository" "$release_tag" SHA256SUMS "$primary_asset" "$checksum"
         replace_lock_value COMPOSE_UI_RELEASE_TAG "$release_tag" "$repository_root/$lock_file"
         replace_lock_value COMPOSE_UI_SHA256 "$checksum" "$repository_root/$lock_file"
+        ;;
+    xe-connect)
+        asset_path="$(download_asset "$repository" "$release_tag" "$primary_asset")"
+        checksum="$(asset_sha256 "$asset_path")"
+        release_has_asset "$release_file" SHA256SUMS || {
+            echo "Release $release_tag does not contain SHA256SUMS" >&2
+            exit 1
+        }
+        verify_published_checksum "$repository" "$release_tag" SHA256SUMS "$primary_asset" "$checksum"
+        replace_lock_value XE_CONNECT_RELEASE_TAG "$release_tag" "$repository_root/$lock_file"
+        replace_lock_value XE_CONNECT_SHA256 "$checksum" "$repository_root/$lock_file"
         ;;
     smolvm)
         runtime_path="$(download_asset "$repository" "$release_tag" "$runtime_asset")"

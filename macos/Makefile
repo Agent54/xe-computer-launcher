@@ -25,6 +25,8 @@ SMOL_RUNTIME = $(HELPERS)/SmolRuntime
 SMOL_RUNTIME_RESOURCES = $(RESOURCES)/SmolRuntime
 COMPOSE_SERVER_STAGE = $(BUILD_DIR)/compose-server/docker-compose
 COMPOSE_SERVER = $(HELPERS)/docker-compose
+XE_CONNECT_STAGE = $(BUILD_DIR)/xe-connect/xe-connect
+XE_CONNECT = $(HELPERS)/xe-connect
 CONTAINER_TOOLS_STAGE = $(BUILD_DIR)/container-tools
 BUILDX = $(HELPERS)/buildx
 WORKERD_STAGE = $(BUILD_DIR)/workerd/workerd
@@ -69,6 +71,10 @@ smol-runtime:
 compose-server:
 	@/bin/bash Build/mac/stage-compose-server.sh "$(COMPOSE_SERVER_STAGE)"
 
+.PHONY: xe-connect sign-xe-connect verify-xe-connect
+xe-connect:
+	@/bin/bash Build/mac/stage-xe-connect.sh "$(XE_CONNECT_STAGE)"
+
 .PHONY: container-tools sign-buildx verify-buildx
 container-tools:
 	@/bin/bash Build/mac/stage-container-tools.sh
@@ -108,7 +114,7 @@ guest-worker: workerd
 launcher-runtime: smol-runtime guest-worker
 	@/bin/bash Build/mac/build-launcher-image.sh "$(SMOL_RUNTIME_STAGE)" "$(BUILD_DIR)/guest-worker"
 
-package: test launcher-runtime
+package: test launcher-runtime xe-connect
 	@echo "Creating app package..."
 	@mkdir -p "$(MACOS_DIR)"
 	@mkdir -p "$(RESOURCES)"
@@ -129,6 +135,8 @@ package: test launcher-runtime
 	@/bin/bash Build/mac/copy-smol-into-app.sh "$(SMOL_RUNTIME_STAGE)" "$(SMOL_RUNTIME)" "$(SMOL_RUNTIME_RESOURCES)"
 	@cp "$(COMPOSE_SERVER_STAGE)" "$(COMPOSE_SERVER)"
 	@cp ComposeServer.lock "$(RESOURCES)/ComposeServer.lock"
+	@cp "$(XE_CONNECT_STAGE)" "$(XE_CONNECT)"
+	@cp XeConnect.lock "$(RESOURCES)/XeConnect.lock"
 	@cp "$(CONTAINER_TOOLS_STAGE)/Helpers/buildx" "$(BUILDX)"
 	@rm -f "$(HELPERS)/cli-plugins/docker-buildx"
 	@rsync -a --delete "$(CONTAINER_TOOLS_STAGE)/Resources/ContainerTools/" "$(RESOURCES)/ContainerTools/"
@@ -181,6 +189,12 @@ sign-compose-server:
 verify-compose-server:
 	@/bin/bash Build/mac/verify-compose-server.sh "$(COMPOSE_SERVER)"
 
+sign-xe-connect:
+	@codesign --force --options runtime $(CODESIGN_TIMESTAMP) --sign "$(SIGN_IDENTITY)" "$(XE_CONNECT)"
+
+verify-xe-connect:
+	@/bin/bash Build/mac/verify-xe-connect.sh "$(XE_CONNECT)"
+
 sign-workerd:
 	@codesign --force --options runtime $(CODESIGN_TIMESTAMP) --entitlements Sources/macos/WorkerdEntitlements.plist --sign "$(SIGN_IDENTITY)" "$(WORKERD)"
 
@@ -197,6 +211,7 @@ bundle: package
 	@echo "Creating app bundle..."
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-smol-runtime
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-compose-server
+	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-xe-connect
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-buildx
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-workerd
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPMENT_SIGN_IDENTITY)" sign-port-helper
@@ -219,6 +234,7 @@ release-sign: package
 		fi
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-smol-runtime
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-compose-server
+	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-xe-connect
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-buildx
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-workerd
 	@$(MAKE) SIGN_IDENTITY="$(DEVELOPER_ID)" sign-port-helper
@@ -240,6 +256,7 @@ check: release-sign
 	@Build/mac/verify-sparkle.sh "$(APP_BUNDLE)" --release
 	@/bin/bash Build/mac/verify-smol-runtime.sh "$(SMOL_RUNTIME)" --release
 	@/bin/bash Build/mac/verify-compose-server.sh "$(COMPOSE_SERVER)" --release
+	@/bin/bash Build/mac/verify-xe-connect.sh "$(XE_CONNECT)" --release
 	@/bin/bash Build/mac/verify-container-tools.sh "$(CONTENTS)" --release
 	@/bin/bash Build/mac/verify-workerd.sh "$(WORKERD)" --release
 	@/bin/bash Build/mac/verify-port-helper.sh "$(PORT_HELPER)" "$(CONTENTS)/Library/LaunchDaemons/dev.xe.computer.ports.plist" --release

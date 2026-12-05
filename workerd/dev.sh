@@ -45,6 +45,7 @@ printf 'Compose UI: http://compose-ui.localhost%s/\n' "$public_http_port"
     --external-addr "compose=unix:$COMPOSE_SOCKET" --external-addr "router=unix:$ROUTER_SOCKET" \
     --external-addr "docker=unix:$DOCKER_SOCKET" \
     --external-addr "cdp=unix:${CDP_SOCKET:-$HOME/.xe/run/sockets/cdp.sock}" \
-    --external-addr "maintenance=unix:${MAINTENANCE_SOCKET:-$runtime_dir/maintenance.sock}" &
+    --external-addr "maintenance=unix:${MAINTENANCE_SOCKET:-$runtime_dir/maintenance.sock}" \
+    --external-addr "xe-connect=unix:${XE_CONNECT_SOCKET:-$HOME/.xe/run/xe-connect/agent.sock}" &
 child=$!
 wait "$child"

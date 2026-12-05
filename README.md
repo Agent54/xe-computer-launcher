@@ -117,6 +117,18 @@ For custom listener ports, edit `app_http_port` and `app_https_port` in
 `~/Library/Application Support/dev.xe.computer/settings.json` and restart the
 launcher. Use either the 80/443 pair or two ports above 1023.
 
+### Xe Connect preview
+
+Hold Option in the menu and choose **Xe Connect…** to start the bundled
+[xe-connect](https://github.com/Agent54/xe-connect) agent and pair computers:
+generate a ticket on one computer and paste it under **Join Remote** on the
+other. This early preview shares no apps. The agent only listens on Unix sockets
+in `~/.xe/run/xe-connect/`, and each paired computer answers any service
+request (such as `hello.app.localhost`) with only its device name and the
+requested service name. Use **Test a Paired Computer** to send one.
+**Open Admin UI…** opens xe-connect's diagnostics at
+`compose-ui.localhost/_xe/ui/`. The agent stops when the launcher quits.
+
 ## Building from source
 
 Follow the [development setup](https://github.com/Agent54/xe-darc/blob/main/INSTALL.md).
@@ -146,6 +158,7 @@ pass these overrides to `make`:
 | --- | --- |
 | `COMPOSE_UI_SOURCE_DIR` | Compose UI checkout, such as `/path/to/darc-worker/svelte` |
 | `COMPOSE_SERVER_SOURCE_DIR` | Compose backend checkout; requires Go |
+| `XE_CONNECT_SOURCE_DIR` | xe-connect checkout; requires Rust and Deno |
 | `SMOLVM_COMPOSE_ARTIFACT` | Verified `.smolmachine` from SmolVM's `EXPORT_PACK=1 examples/docker-compose/verify.sh`; its `.builder.lock` must be alongside it |
 
 The embedded-builder component releases must be published and their pins updated

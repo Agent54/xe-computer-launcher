@@ -25,6 +25,7 @@ enum ComponentVersions {
         let composeUIValues = lockValues(
             at: resourceURL?.appendingPathComponent("ComposeUI.lock")
         )
+        let xeConnectValues = lockValues(at: resourceURL?.appendingPathComponent("XeConnect.lock"))
         let containerTools = lockValues(at: resourceURL?.appendingPathComponent("ContainerTools/ContainerTools.lock"))
         let guestBuilder = lockValues(at: resourceURL?.appendingPathComponent("SmolRuntime/Builder.lock"))
 
@@ -73,6 +74,7 @@ enum ComponentVersions {
                 name: "Compose UI",
                 version: composeUIValues["COMPOSE_UI_RELEASE_TAG"] ?? "Unknown"
             ),
+            ComponentVersion(name: "Xe Connect", version: xeConnectValues["XE_CONNECT_RELEASE_TAG"] ?? "Unknown"),
             ComponentVersion(name: "workerd", version: workerdValues["WORKERD_VERSION"] ?? "Unknown"),
             ComponentVersion(name: "Docker Engine", version: guestBuilder["DOCKER_VERSION"] ?? "Unknown"),
             ComponentVersion(name: "Buildx", version: containerTools["BUILDX_VERSION"] ?? "Unknown"),

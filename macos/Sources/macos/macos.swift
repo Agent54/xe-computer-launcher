@@ -191,6 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var openXeComputerRequested = false
     private var composeServer: ComposeServer?
     private var workerdServer = WorkerdServer()
+    private let xeConnectServer = XeConnectServer()
+    private lazy var xeConnectPanelController = XeConnectPanelController(server: xeConnectServer) {
+        WorkerdPorts(settings: ExternalState.shared.settings.rawData).http
+    }
     private lazy var runtimeSupervisor = makeRuntimeSupervisor()
 
     private func makeRuntimeSupervisor() -> ContainerRuntimeSupervisor {
@@ -329,6 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var openAppDataFolderSeparator: NSMenuItem?
     private var advancedItemsSeparator: NSMenuItem?
     private var localAppPortsItem: NSMenuItem?
+    private var xeConnectItem: NSMenuItem?
     private var composeStorageFolderItem: NSMenuItem?
     private var dnsItem: NSMenuItem?
     private var systemDNSItem: NSMenuItem?
@@ -930,8 +935,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 await hostServicesTask?.value
                 let workerdCleanup = Task { @MainActor in await workerdServer.stop() }
                 let composeCleanup = Task { @MainActor in await composeServer?.stop() }
+                let xeConnectCleanup = Task { @MainActor in await xeConnectServer.stop() }
                 await workerdCleanup.value
                 await composeCleanup.value
+                await xeConnectCleanup.value
                 // Keep launchd registration across quit/relaunch so an approved
                 // standard-port helper stays available. Startup unregisters it
                 // when the configured ports switch away from 80/443.
@@ -939,7 +946,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                     "launcher",
                     "Host services stopped in \(Self.elapsedDescription(since: phaseStartedAt))"
                 )
-                return !workerdServer.isRunning && composeServer?.isRunning != true ? nil : "Host services did not stop."
+                return !workerdServer.isRunning && composeServer?.isRunning != true && !xeConnectServer.isRunning
+                    ? nil : "Host services did not stop."
             }
 
             terminationTimeoutTask = Task { @MainActor [weak self] in
@@ -1026,6 +1034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         maintenanceServer.stop()
         workerdServer.requestStop()
         composeServer?.requestStop()
+        xeConnectServer.requestStop()
 
         ExternalState.shared.requestBrowserStackStop()
     }
@@ -1154,6 +1163,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         systemLogsItem.isHidden = true
         menu.addItem(systemLogsItem)
         self.systemLogsItem = systemLogsItem
+        let xeConnectItem = NSMenuItem(title: "Xe Connect…", action: #selector(openXeConnectAction), keyEquivalent: "")
+        xeConnectItem.toolTip = "Preview: pair computers and test connections. No apps are shared."
+        xeConnectItem.isHidden = true
+        menu.addItem(xeConnectItem)
+        self.xeConnectItem = xeConnectItem
 
         let appDataSeparator = NSMenuItem.separator()
         appDataSeparator.isHidden = true
@@ -1526,6 +1540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         saveWindowPositionsItem?.isHidden = !optionHeld
         restoreWindowPositionsItem?.isHidden = !optionHeld
         systemLogsItem?.isHidden = !optionHeld
+        xeConnectItem?.isHidden = !optionHeld
         openAppDataFolderItem?.isHidden = !optionHeld
         openAppDataFolderSeparator?.isHidden = !optionHeld
         advancedItemsSeparator?.isHidden = !optionHeld
@@ -1711,6 +1726,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         DispatchQueue.global(qos: .userInitiated).async {
             ExternalState.shared.restoreDarcWindowPositions()
         }
+    }
+
+    @objc private func openXeConnectAction() {
+        guard !isPreparingForTermination else { return }
+        xeConnectPanelController.present()
     }
 
     @objc private func openAppDataFolderAction() {

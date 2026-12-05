@@ -19,6 +19,7 @@ for configuration in release debug; do
     assert_once 'deno task build:guest'
     assert_once 'Build/mac/stage-compose-ui.sh'
     assert_once 'Build/mac/stage-compose-server.sh'
+    assert_once 'Build/mac/stage-xe-connect.sh'
     assert_once 'Build/mac/stage-container-tools.sh'
     assert_once 'Build/mac/stage-smol-runtime.sh'
     assert_once 'Build/mac/build-launcher-image.sh'

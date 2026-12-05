@@ -1467,3 +1467,62 @@ Deno.test('guest validates exact live bindings and refreshes a newly created con
     Date.now = originalNow;
   }
 });
+
+Deno.test('Xe Connect admin UI and control API reach the agent socket through the Compose UI host', async () => {
+  const seen: Request[] = [];
+  let available = true;
+  const env = {
+    MANAGEMENT: { fetch: (request: Request) => management.fetch(request, env) },
+    RUNTIME_STATUS: { fetch: () => Promise.resolve(Response.json({ http: 5196, https: 5194, publicHttpReady: true })) },
+    XE_CONNECT: { fetch: async (request: Request) => {
+      if (!available) throw new Error('connect ENOENT agent.sock');
+      seen.push(request);
+      const body = request.method === 'POST' ? await request.text() : '';
+      return new Response(JSON.stringify({ path: new URL(request.url).pathname, body }), {
+        headers: { 'Content-Type': 'application/json', 'Set-Cookie': 'leak=1' },
+      });
+    } },
+  };
+
+  const ui = await appGateway.fetch(new Request('http://compose-ui.localhost:5196/_xe/ui/?x=1', {
+    headers: { Cookie: 'compose=1', 'X-Forwarded-Host': 'evil.test' },
+  }), env);
+  assert.equal(ui.status, 200);
+  assert.equal(ui.headers.get('set-cookie'), null);
+  assert.equal(ui.headers.get('cache-control'), 'no-store');
+  assert.match(ui.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
+  assert.equal((await ui.json()).path, '/_xe/ui/');
+  assert.equal(seen[0].url, 'http://localhost/_xe/ui/?x=1');
+  assert.equal(seen[0].headers.get('cookie'), null);
+  assert.equal(seen[0].headers.get('x-forwarded-host'), null);
+
+  const pair = await appGateway.fetch(new Request('https://compose-ui.localhost:5194/_xe/pair', {
+    method: 'POST', body: '"xe1:ticket"',
+    headers: { Authorization: 'Bearer agent-token', 'Content-Type': 'application/json',
+      Origin: 'https://compose-ui.localhost:5194' },
+  }), env);
+  assert.equal(pair.status, 200);
+  assert.deepEqual(await pair.json(), { path: '/_xe/pair', body: '"xe1:ticket"' });
+  assert.equal(seen[1].headers.get('authorization'), 'Bearer agent-token');
+  assert.equal(seen[1].headers.get('origin'), null);
+
+  // The private management listener reaches the same route.
+  const direct = await gateway.fetch(new Request('http://127.0.0.1:8094/_xe/diagnostics'), env);
+  assert.equal(direct.status, 200);
+  assert.equal(seen.length, 3);
+
+  for (const headers of [{ Origin: 'https://evil.test' }, { 'Sec-Fetch-Site': 'cross-site' }] as Record<string, string>[]) {
+    const forbidden = await management.fetch(new Request('http://compose-ui.localhost/_xe/pair', {
+      method: 'POST', body: '"xe1:ticket"', headers,
+    }), env);
+    assert.equal(forbidden.status, 403);
+  }
+  assert.equal(seen.length, 3);
+
+  available = false;
+  const stopped = await management.fetch(new Request('http://compose-ui.localhost/_xe/ui/'), env);
+  assert.equal(stopped.status, 503);
+  assert.match(await stopped.text(), /Xe Connect is not running/);
+  const missing = await management.fetch(new Request('http://compose-ui.localhost/_xe/ui/'), { ...env, XE_CONNECT: undefined });
+  assert.equal(missing.status, 404);
+});

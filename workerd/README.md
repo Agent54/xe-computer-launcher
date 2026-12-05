@@ -60,6 +60,18 @@ container. Its certificate must cover the requested `.localhost` hostname,
 including a port selector when one is used. These apps can start on access,
 but their TLS client must retry while the container starts.
 
+## Xe Connect admin UI
+
+The Compose UI host (and the private management listener) proxies `/_xe/` to
+the xe-connect preview agent at `~/.xe/run/xe-connect/agent.sock`, the same way
+`/v1.24/` reaches Compose over its Unix socket. The agent has no TCP listener.
+Requests arrive with `Host: localhost`; only `Authorization`, `Content-Type` and
+`Accept` are forwarded, cookies and forwarded headers are dropped, and
+cross-site requests are refused. The agent's own bearer token, which the
+launcher puts in the URL fragment of `/_xe/ui/#token=…`, authorizes every API
+call. While the agent is stopped the route answers 503. Application hosts never
+reach the agent, and this preview never routes app traffic to or from peers.
+
 ## Browser automation
 
 CDP is available at the Compose UI's HTTPS origin under `/devtools-api/`,

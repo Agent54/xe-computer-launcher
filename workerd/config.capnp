@@ -62,6 +62,7 @@ const config :Workerd.Config = (
         (name = "MAINTENANCE", service = "maintenance"),
         (name = "COMPOSE", service = "compose"),
         (name = "RUNTIME_STATUS", service = "status"),
+        (name = "XE_CONNECT", service = "xe-connect"),
       ],
     )),
     (name = "tls-gateway", worker = (
@@ -110,6 +111,8 @@ const config :Workerd.Config = (
     (name = "compose", external = (http = ())),
     (name = "docker", external = (http = ())),
     (name = "maintenance", external = (http = ())),
+    # Local control API and admin UI of the xe-connect preview (Unix socket only).
+    (name = "xe-connect", external = (http = ())),
     (name = "ui-tls", external = (tcp = ())),
     (name = "cdp", external = (tcp = ())),
     (name = "devtools-frontend", disk = (writable = false)),

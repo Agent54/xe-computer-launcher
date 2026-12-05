@@ -16,6 +16,7 @@ on:
           - xe-computer
           - compose-server
           - compose-ui
+          - xe-connect
           - smolvm
       release_tag:
         description: Optional exact integration release tag; requires one selected component
@@ -56,9 +57,9 @@ jobs:
           component="${COMPONENT:-all}"
           case "$component" in
             all)
-              components='["xe-computer","compose-server","compose-ui","smolvm"]'
+              components='["xe-computer","compose-server","compose-ui","xe-connect","smolvm"]'
               ;;
-            xe-computer|compose-server|compose-ui|smolvm)
+            xe-computer|compose-server|compose-ui|xe-connect|smolvm)
               components="[\"$component\"]"
               ;;
             *)

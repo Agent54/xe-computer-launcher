@@ -22,6 +22,8 @@ struct RuntimeSocketPathsTests {
         )
         try paths.validate()
         #expect(paths.composeSocketURL.path == "/Users/github-actions-runner/.xe/run/compose.sock")
+        #expect(paths.xeConnectSocketURL.path == "/Users/github-actions-runner/.xe/run/xe-connect/agent.sock")
+        #expect(paths.xeConnectEchoSocketURL.path == "/Users/github-actions-runner/.xe/run/xe-connect/echo.sock")
 
         let (root, fixturePaths) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -57,7 +59,8 @@ struct RuntimeSocketPathsTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: paths.directoryURL.path) == paths.appDataURL.path)
         #expect(try Data(contentsOf: paths.directoryURL.appendingPathComponent(disk.lastPathComponent)) == contents)
         for directory in [paths.homeURL.appendingPathComponent(".xe"), paths.appDataURL,
-                          paths.smolDataURL, paths.socketsURL, paths.workerdDirectoryURL, paths.browserSocketsURL] {
+                          paths.smolDataURL, paths.socketsURL, paths.workerdDirectoryURL, paths.browserSocketsURL,
+                          paths.xeConnectDirectoryURL] {
             let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
             #expect(attributes[.posixPermissions] as? Int == 0o700)
         }

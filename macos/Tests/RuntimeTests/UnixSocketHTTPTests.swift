@@ -34,6 +34,45 @@ struct UnixSocketHTTPTests {
         #expect(result.peerSawClientClose)
     }
 
+    @Test func parsesContentLengthChunkedAndCloseDelimitedBodies() throws {
+        func bytes(_ text: String) -> [UInt8] { Array(text.utf8) }
+        let sized = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}"
+        #expect(try UnixSocketHTTP.parse(bytes(String(sized.dropLast(2))), complete: false) == nil)
+        let response = try #require(try UnixSocketHTTP.parse(bytes(sized), complete: false))
+        #expect(response.status == 200)
+        #expect(response.headers["content-type"] == "application/json")
+        #expect(String(decoding: response.body, as: UTF8.self) == "{\"a\":1}")
+
+        let chunked = "HTTP/1.1 401 Unauthorized\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;x=y\r\npedia\r\n0\r\n\r\n"
+        #expect(try UnixSocketHTTP.parse(bytes(String(chunked.prefix(70))), complete: false) == nil)
+        let decoded = try #require(try UnixSocketHTTP.parse(bytes(chunked), complete: false))
+        #expect(decoded.status == 401)
+        #expect(String(decoding: decoded.body, as: UTF8.self) == "Wikipedia")
+
+        let closed = "HTTP/1.0 200 OK\r\n\r\nuntil close"
+        #expect(try UnixSocketHTTP.parse(bytes(closed), complete: false) == nil)
+        #expect(String(decoding: try #require(try UnixSocketHTTP.parse(bytes(closed), complete: true)).body,
+                       as: UTF8.self) == "until close")
+
+        for invalid in ["garbage\r\n\r\n", "HTTP/1.1 abc\r\n\r\n", "HTTP/1.1 200 OK\r\nbroken\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort"] {
+            #expect(throws: UnixSocketHTTP.RequestError.self) { _ = try UnixSocketHTTP.parse(bytes(invalid), complete: true) }
+        }
+    }
+
+    @Test func rejectsHeaderInjectionAndUnreachableSockets() async {
+        let socket = URL(fileURLWithPath: "/tmp/xe-missing-\(UUID().uuidString.prefix(8)).sock")
+        await #expect(throws: UnixSocketHTTP.RequestError.invalidRequest) {
+            _ = try await UnixSocketHTTP.send(to: socket, method: "GET", path: "/", headers: ["X": "a\r\nInjected: 1"])
+        }
+        await #expect(throws: UnixSocketHTTP.RequestError.invalidRequest) {
+            _ = try await UnixSocketHTTP.send(to: socket, method: "GET", path: "relative")
+        }
+        await #expect(throws: UnixSocketHTTP.RequestError.unavailable(socket.path)) {
+            _ = try await UnixSocketHTTP.send(to: socket, method: "GET", path: "/", timeout: .milliseconds(200))
+        }
+    }
+
     /// A native Unix socket fixture; no Docker, VM, or subprocess required.
     private func probeResponse(
         chunks: [String], waitForClientClose: Bool = false,

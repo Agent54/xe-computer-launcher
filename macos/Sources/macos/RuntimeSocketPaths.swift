@@ -18,6 +18,10 @@ struct RuntimeSocketPaths {
     var composeSocketURL: URL { directoryURL.appendingPathComponent("compose.sock") }
     var workerdDirectoryURL: URL { directoryURL.appendingPathComponent("workerd", isDirectory: true) }
     var browserSocketsURL: URL { directoryURL.appendingPathComponent("sockets", isDirectory: true) }
+    /// xe-connect state; its sockets live beside config.json in the same private folder.
+    var xeConnectDirectoryURL: URL { directoryURL.appendingPathComponent("xe-connect", isDirectory: true) }
+    var xeConnectSocketURL: URL { xeConnectDirectoryURL.appendingPathComponent("agent.sock") }
+    var xeConnectEchoSocketURL: URL { xeConnectDirectoryURL.appendingPathComponent("echo.sock") }
 
     static func validateSocketPath(_ url: URL) throws {
         let maximum = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
@@ -48,6 +52,8 @@ struct RuntimeSocketPaths {
         try Self.validateSmolPaths(dataURL: smolDataURL)
         try Self.validateWorkerdPaths(directoryURL: workerdDirectoryURL)
         try Self.validateSocketPath(browserSocketsURL.appendingPathComponent("cdp.sock"))
+        try Self.validateSocketPath(xeConnectSocketURL)
+        try Self.validateSocketPath(xeConnectEchoSocketURL)
     }
 
     func prepare() throws {
@@ -76,6 +82,7 @@ struct RuntimeSocketPaths {
         try Self.preparePrivateDirectory(smolURL.appendingPathComponent("sockets", isDirectory: true))
         try Self.preparePrivateDirectory(appDataURL.appendingPathComponent("workerd", isDirectory: true))
         try Self.preparePrivateDirectory(appDataURL.appendingPathComponent("sockets", isDirectory: true))
+        try Self.preparePrivateDirectory(appDataURL.appendingPathComponent("xe-connect", isDirectory: true))
     }
 
     private static func preparePrivateDirectory(_ url: URL) throws {
