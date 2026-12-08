@@ -6,11 +6,11 @@
         "label": "Helium browser engine"
     },
     "darc": {
-        "sha256": "933c5ae3d5c96ce8a37068238793fe607851a72ecd3a8df1cdd72bc2c64f3cf2",
+        "sha256": "bac3f78374427818e3fc29ceda48b17588f07fd4d02828be3d7de6b733b64d6c",
         "version": {
             "major": 0,
             "minor": 4,
-            "patch": 15
+            "patch": 16
         },
         "unzip": false,
         "label": "Xe Computer app"
