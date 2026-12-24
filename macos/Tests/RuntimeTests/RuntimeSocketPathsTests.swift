@@ -22,6 +22,8 @@ struct RuntimeSocketPathsTests {
         )
         try paths.validate()
         #expect(paths.composeSocketURL.path == "/Users/github-actions-runner/.xe/run/compose.sock")
+        #expect(paths.composeGatewaySocketURL.path == "/Users/github-actions-runner/.xe/run/compose-gateway.sock")
+        #expect(paths.relaySocketURL.path == "/Users/github-actions-runner/.xe/run/smol/sockets/compose-relay.sock")
         #expect(paths.xeConnectSocketURL.path == "/Users/github-actions-runner/.xe/run/xe-connect/agent.sock")
         #expect(paths.xeConnectEchoSocketURL.path == "/Users/github-actions-runner/.xe/run/xe-connect/echo.sock")
 

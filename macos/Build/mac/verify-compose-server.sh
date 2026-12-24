@@ -14,4 +14,5 @@ if [[ "$mode" == "--release" && "$signature" == *"Signature=adhoc"* ]]; then
 fi
 help_output="$("$helper" --no-classic-builder serve --help)"
 [[ "$help_output" == *"Serve a Compose HTTP API"* ]]
+[[ "$help_output" == *"--gateway-socket"* ]]
 echo "Embedded Compose server verified"

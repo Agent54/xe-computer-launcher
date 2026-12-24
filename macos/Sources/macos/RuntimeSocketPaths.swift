@@ -15,7 +15,9 @@ struct RuntimeSocketPaths {
     var directoryURL: URL { homeURL.appendingPathComponent(".xe/run", isDirectory: true) }
     var smolDataURL: URL { directoryURL.appendingPathComponent("smol", isDirectory: true) }
     var socketsURL: URL { smolDataURL.appendingPathComponent("sockets", isDirectory: true) }
+    var relaySocketURL: URL { socketsURL.appendingPathComponent("compose-relay.sock") }
     var composeSocketURL: URL { directoryURL.appendingPathComponent("compose.sock") }
+    var composeGatewaySocketURL: URL { directoryURL.appendingPathComponent("compose-gateway.sock") }
     var workerdDirectoryURL: URL { directoryURL.appendingPathComponent("workerd", isDirectory: true) }
     var browserSocketsURL: URL { directoryURL.appendingPathComponent("sockets", isDirectory: true) }
     /// xe-connect state; its sockets live beside config.json in the same private folder.
@@ -38,19 +40,14 @@ struct RuntimeSocketPaths {
         }
     }
 
-    static func validateWorkerdPaths(directoryURL: URL) throws {
-        for name in ["u-00000000.sock", "s-00000000.sock"] {
-            try validateSocketPath(directoryURL.appendingPathComponent(name))
-        }
-    }
-
     func validate() throws {
         try Self.validateSocketPath(composeSocketURL)
-        for name in ["docker.sock", "workerd.sock", "maintenance.sock"] {
+        try Self.validateSocketPath(composeGatewaySocketURL)
+        try Self.validateSocketPath(relaySocketURL)
+        for name in ["docker.sock", "maintenance.sock"] {
             try Self.validateSocketPath(socketsURL.appendingPathComponent(name))
         }
         try Self.validateSmolPaths(dataURL: smolDataURL)
-        try Self.validateWorkerdPaths(directoryURL: workerdDirectoryURL)
         try Self.validateSocketPath(browserSocketsURL.appendingPathComponent("cdp.sock"))
         try Self.validateSocketPath(xeConnectSocketURL)
         try Self.validateSocketPath(xeConnectEchoSocketURL)

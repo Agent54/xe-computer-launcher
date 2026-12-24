@@ -15,7 +15,6 @@ on:
           - all
           - xe-computer
           - compose-server
-          - compose-ui
           - xe-connect
           - smolvm
       release_tag:
@@ -57,9 +56,9 @@ jobs:
           component="${COMPONENT:-all}"
           case "$component" in
             all)
-              components='["xe-computer","compose-server","compose-ui","xe-connect","smolvm"]'
+              components='["xe-computer","compose-server","xe-connect","smolvm"]'
               ;;
-            xe-computer|compose-server|compose-ui|xe-connect|smolvm)
+            xe-computer|compose-server|xe-connect|smolvm)
               components="[\"$component\"]"
               ;;
             *)

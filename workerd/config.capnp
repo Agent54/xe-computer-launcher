@@ -14,7 +14,6 @@ const config :Workerd.Config = (
       globalOutbound = "deny",
       bindings = [
         (name = "MANAGEMENT", service = "management"),
-        (name = "COMPOSE", service = "compose"),
         (name = "RUNTIME_STATUS", service = "status"),
       ],
     )),
@@ -27,10 +26,7 @@ const config :Workerd.Config = (
         (name = "cdp-launcher-api.js", esModule = embed "cdp-launcher-api.js"),
         (name = "cdp-payload.js", esModule = embed "cdp-payload.js"),
         (name = "cdp-frontend.js", esModule = embed "cdp-frontend.js"),
-        (name = "app-routing.js", esModule = embed "app-routing.js"),
-        (name = "app-startup.js", esModule = embed "app-startup.js"),
         (name = "startup-response.js", esModule = embed "startup-response.js"),
-        (name = "app-discovery.js", esModule = embed "app-discovery.js"),
         (name = "runtime-status.js", esModule = embed "runtime-status.js"),
         (name = "app-ports.js", esModule = embed "app-ports.js"),
         (name = "darc-api.js", esModule = embed "darc-api.js"),
@@ -38,9 +34,7 @@ const config :Workerd.Config = (
       globalOutbound = "deny",
       bindings = [
         (name = "MANAGEMENT", service = "management"),
-        (name = "ROUTER", service = "router"),
-        (name = "STARTUP", service = "startup"),
-        (name = "COMPOSE", service = "compose"),
+        (name = "COMPOSE_GATEWAY", service = "compose-gateway"),
         (name = "RUNTIME_STATUS", service = "status"),
         (name = "CDP", service = "cdp"),
         (name = "DEVTOOLS_FRONTEND", service = "devtools-frontend"),
@@ -57,7 +51,6 @@ const config :Workerd.Config = (
       ],
       globalOutbound = "deny",
       bindings = [
-        (name = "ASSETS", service = "assets"),
         (name = "DOCKER", service = "docker"),
         (name = "MAINTENANCE", service = "maintenance"),
         (name = "COMPOSE", service = "compose"),
@@ -65,67 +58,22 @@ const config :Workerd.Config = (
         (name = "XE_CONNECT", service = "xe-connect"),
       ],
     )),
-    (name = "tls-gateway", worker = (
-      compatibilityDate = "2026-04-05",
-      compatibilityFlags = ["experimental"],
-      modules = [
-        (name = "tls-gateway.js", esModule = embed "tls-gateway.js"),
-        (name = "runtime-status.js", esModule = embed "runtime-status.js"),
-        (name = "startup-response.js", esModule = embed "startup-response.js"),
-        (name = "tls-client-hello.js", esModule = embed "tls-client-hello.js"),
-        (name = "app-routing.js", esModule = embed "app-routing.js"),
-        (name = "app-startup.js", esModule = embed "app-startup.js"),
-        (name = "app-discovery.js", esModule = embed "app-discovery.js"),
-        (name = "app-ports.js", esModule = embed "app-ports.js"),
-        (name = "socket-bridge.js", esModule = embed "socket-bridge.js"),
-      ],
-      globalOutbound = "deny",
-      bindings = [
-        (name = "ROUTER", service = "router"),
-        (name = "STARTUP", service = "startup"),
-        (name = "COMPOSE", service = "compose"),
-        (name = "RUNTIME_STATUS", service = "status"),
-        (name = "UI_TLS", service = "ui-tls"),
-      ],
-    )),
-    (name = "startup", worker = (
-      compatibilityDate = "2026-04-05",
-      modules = [
-        (name = "service-startup.js", esModule = embed "service-startup.js"),
-        (name = "runtime-status.js", esModule = embed "runtime-status.js"),
-        (name = "startup-response.js", esModule = embed "startup-response.js"),
-      ],
-      globalOutbound = "deny",
-      bindings = [
-        (name = "ROUTER", service = "router"),
-        (name = "COMPOSE", service = "compose"),
-        (name = "DOCKER", service = "docker"),
-        (name = "RUNTIME_STATUS", service = "status"),
-        (name = "STARTUP_STATE", service = "startup-state"),
-      ],
-    )),
-    (name = "startup-state", disk = (writable = true)),
-    (name = "router", external = (http = ())),
-    (name = "assets", disk = (writable = false)),
     (name = "status", disk = (writable = false)),
     (name = "compose", external = (http = ())),
+    (name = "compose-gateway", external = (http = ())),
     (name = "docker", external = (http = ())),
     (name = "maintenance", external = (http = ())),
     # Local control API and admin UI of the xe-connect preview (Unix socket only).
     (name = "xe-connect", external = (http = ())),
-    (name = "ui-tls", external = (tcp = ())),
     (name = "cdp", external = (tcp = ())),
     (name = "devtools-frontend", disk = (writable = false)),
     (name = "deny", network = (allow = [])),
   ],
   sockets = [
-    (name = "startup", address = "unix:startup.sock", http = (), service = "startup"),
     (name = "management", address = "127.0.0.1:8094", http = (), service = "management-gateway"),
     (name = "ingest", address = "127.0.0.1:5196", http = (), service = "app-gateway"),
-    (name = "tls", address = "127.0.0.1:5194", tcp = (), service = "tls-gateway"),
-    # Internal HTTPS terminator for the UI and HTTP application aliases. The
-    # public TLS gateway still passes container HTTPS through unchanged.
-    (name = "ui-https", https = (
+    # Public HTTPS listener for the UI and local HTTP application aliases.
+    (name = "tls", address = "127.0.0.1:5194", https = (
       options = (),
       tlsOptions = (keypair = (
         privateKey = embed "ui.key",

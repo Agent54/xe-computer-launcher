@@ -11,8 +11,6 @@ The directory identifies when and where a script executes. Names such as
 | `macos/Runtime/vm/` | User's VM: startup scripts and fixed Docker configuration baked into the image. |
 | `macos/Tests/` | Test runners and test source. `Integration/` exercises installation and running services. |
 | `workerd/Build/mac/` | Build Mac: prepare the host worker assets. |
-| `workerd/Build/linux/` | Linux ARM64 CI runner: package the guest worker executable and libraries. |
-| `workerd/Runtime/vm/` | User's VM: guest router configuration and startup script. |
 
 For example, `Build/mac/verify-vm-artifact.ts` checks a VM artifact during
 packaging; it does not run in the installed VM. `Build/mac/copy-smol-into-app.sh`

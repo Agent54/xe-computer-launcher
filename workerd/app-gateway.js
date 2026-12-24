@@ -1,16 +1,40 @@
 import { readAppPorts } from './app-ports.js';
-import { routeApplication } from './app-routing.js';
-import { isApplicationStartupResponse } from './app-startup.js';
 import { readRuntimeStatus, runtimeUnavailable, surfaceRuntimeFailure } from './runtime-status.js';
 import { routingErrorResponse } from './startup-response.js';
 import { isDarcAPIRequest, addDarcCors, darcPreflight } from './darc-api.js';
 import { isCDPPath, handleCDP } from './cdp.js';
 
-const applicationHost = /^(?:[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)?\.localhost|[a-z0-9][a-z0-9_-]*\.app\.localhost)$/;
+const applicationHost = /^(?:[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)?\.localhost|[a-z0-9][a-z0-9_-]*\.app\.localhost)$/;
 const uiHost = 'compose-ui.localhost';
 
 function denied(request, message = 'This request is not allowed on the application listener.', code = 'app_request_forbidden') {
   return routingErrorResponse(request, message, { status: 403, code });
+}
+
+async function forwardToComposeGateway(request, url, env) {
+  const runtime = await readRuntimeStatus(env);
+  if (runtime.phase !== 'healthy') return await runtimeUnavailable(env, { request, runtime });
+
+  const headers = new Headers(request.headers);
+  headers.delete('forwarded');
+  headers.delete('x-forwarded-for');
+  headers.set('x-forwarded-host', url.host);
+  headers.set('x-forwarded-proto', url.protocol === 'https:' ? 'https' : 'http');
+
+  const target = new URL(url.href);
+  target.protocol = 'http:';
+  target.port = '';
+
+  const response = await env.COMPOSE_GATEWAY.fetch(new Request(target, {
+    method: request.method,
+    headers,
+    body: request.body,
+    redirect: 'manual',
+  }));
+  if (response.status >= 500 && response.headers.get('x-compose-gateway') !== 'starting') {
+    return await surfaceRuntimeFailure(response, env, request);
+  }
+  return response;
 }
 
 const applicationGateway = {
@@ -54,9 +78,7 @@ const applicationGateway = {
       headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
-    const response = await routeApplication(request, env, ctx);
-    return response.status >= 500 && !isApplicationStartupResponse(response)
-      ? await surfaceRuntimeFailure(response, env, request) : response;
+    return await forwardToComposeGateway(request, url, env);
   },
 };
 

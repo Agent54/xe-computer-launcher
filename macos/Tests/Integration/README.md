@@ -202,10 +202,10 @@ It verifies the containerd snapshotter stores data on the persistent disk, then
 loads an ARM64/AMD64 image with provenance and checks both platforms after restart.
 Fresh startup must not import the BuildKit image or create its container. After
 a build, VM restart and cache maintenance must leave that container stopped.
-The launcher-derived image must start its embedded router without a host resource
+The launcher-derived image must start its embedded relay without a host resource
 or configuration mount. A real container serves a host `/stacks` file through
-the exposed router socket, before and after restart. Only the stacks mount and
-the Docker/router sockets cross this boundary; host TLS and UI stay on the Mac.
+the exposed relay socket, before and after restart. Only the stacks mount and
+the Docker/relay sockets cross this boundary; host TLS and UI stay on the Mac.
 Uploads are never retried. Successful runs delete their disposable VM and outputs.
 Failed runs preserve logs and the stopped VM under `macos/.build/builder-runtime-tests`;
 use `--keep` to preserve a successful run too. Only a short socket-path alias uses `/tmp`.

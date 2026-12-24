@@ -154,15 +154,6 @@ case "$component" in
         primary_asset="$(lock_value COMPOSE_SERVER_ASSET "$repository_root/$lock_file")"
         build_target="compose-server"
         ;;
-    compose-ui)
-        display_name="Compose UI"
-        repository="$(lock_value COMPOSE_UI_GITHUB_REPOSITORY "$repository_root/macos/ComposeUI.lock")"
-        lock_file="macos/ComposeUI.lock"
-        current_tag="$(lock_value COMPOSE_UI_RELEASE_TAG "$repository_root/$lock_file")"
-        tag_pattern='^int-[0-9]+-[0-9a-f]+$'
-        primary_asset="$(lock_value COMPOSE_UI_ASSET "$repository_root/$lock_file")"
-        build_target="compose-ui"
-        ;;
     xe-connect)
         display_name="Xe Connect"
         repository="$(lock_value XE_CONNECT_GITHUB_REPOSITORY "$repository_root/macos/XeConnect.lock")"
@@ -295,24 +286,24 @@ case "$component" in
         mv "$updated_sources" "$repository_root/$lock_file"
         ;;
     compose-server)
+        relay_asset="$(lock_value COMPOSE_RELAY_ASSET "$repository_root/$lock_file")"
+        release_has_asset "$release_file" "$relay_asset" || {
+            echo "Release $release_tag does not contain $relay_asset" >&2
+            exit 1
+        }
         asset_path="$(download_asset "$repository" "$release_tag" "$primary_asset")"
         checksum="$(asset_sha256 "$asset_path")"
         if release_has_asset "$release_file" "${primary_asset}.sha256"; then
             verify_published_checksum "$repository" "$release_tag" "${primary_asset}.sha256" "$primary_asset" "$checksum"
         fi
+        relay_path="$(download_asset "$repository" "$release_tag" "$relay_asset")"
+        relay_checksum="$(asset_sha256 "$relay_path")"
+        if release_has_asset "$release_file" "${relay_asset}.sha256"; then
+            verify_published_checksum "$repository" "$release_tag" "${relay_asset}.sha256" "$relay_asset" "$relay_checksum"
+        fi
         replace_lock_value COMPOSE_SERVER_RELEASE_TAG "$release_tag" "$repository_root/$lock_file"
         replace_lock_value COMPOSE_SERVER_SHA256 "$checksum" "$repository_root/$lock_file"
-        ;;
-    compose-ui)
-        asset_path="$(download_asset "$repository" "$release_tag" "$primary_asset")"
-        checksum="$(asset_sha256 "$asset_path")"
-        release_has_asset "$release_file" SHA256SUMS || {
-            echo "Release $release_tag does not contain SHA256SUMS" >&2
-            exit 1
-        }
-        verify_published_checksum "$repository" "$release_tag" SHA256SUMS "$primary_asset" "$checksum"
-        replace_lock_value COMPOSE_UI_RELEASE_TAG "$release_tag" "$repository_root/$lock_file"
-        replace_lock_value COMPOSE_UI_SHA256 "$checksum" "$repository_root/$lock_file"
+        replace_lock_value COMPOSE_RELAY_SHA256 "$relay_checksum" "$repository_root/$lock_file"
         ;;
     xe-connect)
         asset_path="$(download_asset "$repository" "$release_tag" "$primary_asset")"

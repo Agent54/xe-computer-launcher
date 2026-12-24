@@ -24,8 +24,8 @@ The browser and container environment have independent lifecycles:
   runtime, independently of the container VM.
 - **Host Compose server and Workerd:** keep the UI, management API and local
   routing available while the VM restarts or is unavailable.
-- **SmolVM:** runs Docker and the guest Workerd router. The host reaches guest
-  services through Unix sockets rather than exposing their management ports.
+- **SmolVM:** runs Docker and `compose-relay`. The host Compose gateway uses the
+  relay's Unix socket to connect to container IPs inside the VM.
 
 See [gateway architecture and development](workerd/README.md) for routing,
 TLS and browser automation boundaries.
@@ -46,8 +46,13 @@ containerd itself, storing its image contents and snapshots at
 `/storage/docker/containerd/daemon` on the VM's persistent disk. No separate
 containerd service or additional startup mounts are needed.
 
-VMs created with the former engines or overlay2 image store require an explicit backup
-and recreation. This change does not migrate their storage or replace their VM.
+A VM created from a different runtime image is not started or migrated. The
+launcher stops it and asks whether to archive it, which moves the whole
+`smol` folder to `archive/<datetime>/smol`, replace it by deleting that folder,
+or leave it unchanged. The new VM starts empty. Docker volumes are not backed
+up yet. Docker images, containers, networks, build cache, `/storage/workspaces`
+and other changes inside the VM do not carry over. The Compose folder,
+settings and browser profiles stay on the Mac.
 
 ## Storage and trust boundaries
 
@@ -110,8 +115,7 @@ management, not an alternative application listener.
 Ports 80/443 require administrator approval for a small `launchd` socket
 helper; Workerd itself remains unprivileged. HTTPS for the UI and HTTP app
 aliases requires trusting a per-installation local CA for the current user.
-That trust affects other browsers in the same account. Containers serving
-their own HTTPS retain responsibility for their certificates.
+That trust affects other browsers in the same account.
 
 For custom listener ports, edit `app_http_port` and `app_https_port` in
 `~/Library/Application Support/dev.xe.computer/settings.json` and restart the
@@ -133,13 +137,10 @@ requested service name. Use **Test a Paired Computer** to send one.
 
 Follow the [development setup](https://github.com/Agent54/xe-darc/blob/main/INSTALL.md).
 You also need Deno 2, Python 3, and an authenticated GitHub CLI with read access
-to `Agent54/smol-compose`, `Agent54/compose-server`, and `Agent54/compose-ui`.
-
-Local macOS builds need the Linux ARM64 `guest-worker` artifact from a CI run
-for the same source revision:
+to `Agent54/smol-compose` and `Agent54/compose-server`.
 
 ```sh
-make -C macos BUILD_CONFIG=debug GUEST_ROUTER_ASSET_DIR=/path/to/guest-worker bundle
+make -C macos BUILD_CONFIG=debug bundle
 ```
 
 `make` and `make bundle` prepare components once, build and run the runtime tests,
@@ -147,17 +148,16 @@ then package the tested launcher using the same `BUILD_CONFIG` (release by
 default). Use `make -C macos BUILD_CONFIG=debug test` for host tests only.
 
 This ordering does not itself clean previous local outputs. CI uses a clean
-checkout and the guest-worker artifact from the same workflow run. The self-hosted
-Mac still supplies its toolchains and retained macOS permissions; optional VM
-tests can be skipped when their prerequisites are unavailable.
+checkout. The self-hosted Mac still supplies its toolchains and retained macOS
+permissions; optional VM tests can be skipped when their prerequisites are
+unavailable.
 
 Component builds normally use checksum-pinned releases. To work across repos,
 pass these overrides to `make`:
 
 | Override | Local source |
 | --- | --- |
-| `COMPOSE_UI_SOURCE_DIR` | Compose UI checkout, such as `/path/to/darc-worker/svelte` |
-| `COMPOSE_SERVER_SOURCE_DIR` | Compose backend checkout; requires Go |
+| `COMPOSE_SERVER_SOURCE_DIR` | Compose checkout (builds `docker-compose` with embedded web UI plus Linux ARM64 `compose-relay`); requires Go and Deno |
 | `XE_CONNECT_SOURCE_DIR` | xe-connect checkout; requires Rust and Deno |
 | `SMOLVM_COMPOSE_ARTIFACT` | Verified `.smolmachine` from SmolVM's `EXPORT_PACK=1 examples/docker-compose/verify.sh`; its `.builder.lock` must be alongside it |
 

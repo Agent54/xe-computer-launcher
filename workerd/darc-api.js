@@ -1,4 +1,3 @@
-const repositoryCheckoutPath = '/v1.24/repos/checkout';
 const darcOrigins = new Set([
   'isolated-app://cjmvvyipbvzrcsssdqwerai5ohqiwkuyf6jf4jonrwdzucmc3d2aaaic',
   'https://localhost:5194',
@@ -11,7 +10,6 @@ function denied() {
 }
 
 export function darcAPIMethod(url) {
-  if (url.pathname === repositoryCheckoutPath) return 'POST';
   if (url.pathname === '/v1.24/app-ports' || url.pathname === '/v1.24/ls' ||
       /^\/v1\.24\/(?:config|ps)\/[^/]+$/.test(url.pathname)) return 'GET';
   return null;

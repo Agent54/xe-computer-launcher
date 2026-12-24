@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-MACOS_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=test-paths.sh
+source "$SCRIPT_DIR/test-paths.sh"
 
 assert_once() {
     local count
@@ -16,8 +18,7 @@ for configuration in release debug; do
     # fixture identities avoid reading local signing configuration into output.
     plan="$(make -ns -C "$MACOS_DIR" BUILD_CONFIG="$configuration" DEVELOPMENT_ID=- DEVELOPER_ID=- SPARKLE_PUBLIC_ED_KEY=fixture "$target")"
     assert_once 'deno install --frozen'
-    assert_once 'deno task build:guest'
-    assert_once 'Build/mac/stage-compose-ui.sh'
+    assert_once 'deno task build'
     assert_once 'Build/mac/stage-compose-server.sh'
     assert_once 'Build/mac/stage-xe-connect.sh'
     assert_once 'Build/mac/stage-container-tools.sh'

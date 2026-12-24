@@ -3,16 +3,10 @@ import { readAppPorts } from './app-ports.js';
 import { diskUsageResponse, invalidateDiskUsage } from './disk-usage.js';
 import { routingErrorResponse } from './startup-response.js';
 
-const mimeTypes = {
-  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8',
-  css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8',
-  svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon',
-  woff: 'font/woff', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8',
-};
 const maintenanceCompletions = new WeakMap();
 
 function isDaemonIndependentComposeRoute(pathname, method) {
-  if (['/v1.24/', '/v1.24/_ping', '/v1.24/repos/checkout'].includes(pathname)) return true;
+  if (['/v1.24/', '/v1.24/_ping'].includes(pathname)) return true;
   if (method === 'GET' && (
     pathname === '/v1.24/builds' ||
     pathname === '/v1.24/builds/stream' ||
@@ -152,7 +146,7 @@ export default {
       if (!isDaemonIndependentComposeRoute(url.pathname, request.method)) {
         const runtime = await readRuntimeStatus(env);
         const dockerResponding = runtime.phase === 'healthy' ||
-          (runtime.phase === 'degraded' && runtime.reason === 'router_unavailable');
+          (runtime.phase === 'degraded' && runtime.reason === 'relay_unavailable');
         if (!dockerResponding) return await runtimeUnavailable(env, { runtime });
       }
       const headers = new Headers(request.headers);
@@ -177,18 +171,27 @@ export default {
     if (path.includes('\\') || path.split('/').some(part => part.startsWith('.')) || path.includes('\0')) {
       return error('Not found', 404);
     }
-    if (path === '/') path = '/index.html';
-    // This release has one page and uses hash navigation. Do not return HTML
-    // for missing JS, API routes, or directories (disk serves directory lists).
-    const extension = path.split('.').pop();
-    if (!mimeTypes[extension]) return error('Not found', 404);
-    const assetUrl = new URL('http://assets');
-    assetUrl.pathname = path;
-    const response = await env.ASSETS.fetch(new Request(assetUrl, { method: request.method }));
-    if (!response.ok) return error('Not found', 404);
-    const headers = new Headers(response.headers);
-    headers.set('Content-Type', mimeTypes[extension]);
-    headers.set('Cache-Control', path.startsWith('/_app/immutable/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-    return new Response(response.body, { status: response.status, headers });
+    const headers = new Headers(request.headers);
+    for (const name of ['cookie', 'authorization', 'host', 'forwarded', 'x-forwarded-host', 'x-forwarded-for']) headers.delete(name);
+    const target = new URL('http://compose');
+    target.pathname = path === '/' ? '/webui/' : `/webui${path}`;
+    target.search = url.search;
+    try {
+      const response = await env.COMPOSE.fetch(new Request(target, {
+        method: request.method,
+        headers,
+        redirect: 'manual',
+      }));
+      const resultHeaders = new Headers(response.headers);
+      resultHeaders.delete('set-cookie');
+      resultHeaders.delete('access-control-allow-origin');
+      const location = resultHeaders.get('location');
+      if (location && location.startsWith('/webui/')) {
+        resultHeaders.set('location', location.slice('/webui'.length));
+      }
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: resultHeaders });
+    } catch {
+      return error('Could not connect to Compose. Try again or check Xe Launcher System Logs.', 503);
+    }
   },
 };

@@ -1,39 +1,47 @@
-# Host gateway and guest router
+# Host gateway and guest relay
 
 ## Architecture
 
-Workerd bridges macOS-hosted Compose and browser services to applications in
-SmolVM. The host UI and API must remain available independently of the VM.
+Workerd is the macOS front door for Compose UI, browser automation (CDP), Xe
+Connect, maintenance, and public HTTP/HTTPS listeners. Application routing and
+autostart live in `compose serve`, and container connections inside SmolVM cross
+a stateless Go `CONNECT` relay (`compose-relay`).
 
-- The **management gateway** is separate from the **application gateway** so a
-  forged Host header on the management socket cannot enter app routing.
-- The **host** owns project discovery, service startup and public HTTP/TLS
-  listeners. The **guest router** validates live container bindings and reaches
-  the container's private port. Their connection is a Unix socket exposed by
-  SmolVM.
-- One **startup coordinator** serves configured startup and on-demand requests
-  from both HTTP and TLS. Persistent per-boot state prevents Workerd restarts
-  from replaying starts. Project/config identity must remain part of discovery
-  and startup decisions: different checkouts can share a Compose project name.
+- The **management gateway** (`127.0.0.1:8094`) is separate from the
+  **application gateway** (ports 80/443 or 5196/5194) so a forged `Host` header
+  on the management socket cannot enter app routing.
+- **Compose UI** is embedded inside the `docker-compose` binary (`/webui/`).
+  Workerd proxies `compose-ui.localhost` UI requests to `compose.sock` under
+  `/webui/` and gates Docker-dependent `/v1.24/` API routes while the VM is
+  unavailable.
+- **Application traffic** (`*.localhost`, `*.app.localhost`) is forwarded by
+  Workerd to `compose serve`'s dedicated gateway socket
+  (`compose-gateway.sock`), which resolves routes, starts stopped/uncreated
+  services on demand, serves starting/error pages, and reverse-proxies HTTP and
+  WebSockets.
+- **Guest relay (`compose-relay`)** runs inside the VM image on
+  `/run/xe/compose-relay.sock` (exposed to macOS by SmolVM). It answers
+  `GET /health` and tunnels `CONNECT <ip>:<port>` bytes straight to
+  container IPs without talking to Docker.
 
-The host uses text configuration so the launcher can supply local certificates
-and backend addresses without compiling at runtime. The guest uses a compiled
-configuration and a Linux ARM64 runtime mounted read-only into the VM.
-
-Existing development VMs created before application routing need the routing
-mounts and exposed sockets. Until SmolVM can update those sockets, recreate
-such VMs to enable routing; preserve their data separately.
+The host Workerd uses text configuration so the launcher can supply local
+certificates and backend sockets without compiling at runtime.
 
 ## Port routes
 
 Compose UI and apps share the selected public HTTP/HTTPS ports. Port 8094 is
 private management and must not be used for application URLs.
 
-For a service named `app`, these hostnames select its published TCP ports:
+A port needs no host binding to be routed: the first entry of `ports`, or of
+`expose` when there are none, is enough. Copies of a project can therefore run
+side by side without competing for a host port. Numeric selectors still mean
+published host ports.
+
+For a service named `app`, these hostnames select its TCP ports:
 
 | Hostname | Selection |
 | --- | --- |
-| `app.localhost` | First TCP entry in Compose YAML order |
+| `app.localhost` | First TCP entry in Compose YAML order, `ports` before `expose` |
 | `app.8080.localhost` | Published port 8080, not the container's target port |
 | `app.web.localhost` | Port named `web` using Compose's [long port syntax](https://docs.docker.com/reference/compose-file/services/#ports) |
 | `app--p8080.app.localhost` | Published port 8080 through the shared HTTPS listener |
@@ -44,21 +52,16 @@ listener port when it is not 80 or 443. Port names must be hostname labels;
 numeric selectors always mean published port numbers.
 
 Default and named routes remain stable with Docker-assigned host ports; numeric
-routes can change after recreation. Opening an app may create or start its
-container without starting dependencies or other replicas. This requires the
-bundled Compose server's single-container startup API, including its service
-form for containers that do not exist yet.
+routes can change after recreation. Opening an app starts its container (or
+creates and starts replica 1 if uncreated) on demand without starting
+dependencies or other replicas.
 
 ### TLS ownership
 
-For HTTP containers, Workerd terminates HTTPS on `.app.localhost` aliases using
-the launcher's local CA. The UI uses the same CA at `compose-ui.localhost`.
-Private keys belong in per-user launcher state, outside the signed bundle.
-
-For ports marked `app_protocol: https`, Workerd passes TLS through to the
-container. Its certificate must cover the requested `.localhost` hostname,
-including a port selector when one is used. These apps can start on access,
-but their TLS client must retry while the container starts.
+Workerd terminates HTTPS for `compose-ui.localhost` and `.app.localhost`
+aliases using the launcher's local CA. Private keys belong in per-user launcher
+state, outside the signed bundle. Native container HTTPS passthrough is not
+supported; containers speak HTTP behind the gateway.
 
 ## Xe Connect admin UI
 
@@ -100,38 +103,23 @@ From this directory, with Deno 2 and Python 3:
 ```sh
 deno install --frozen
 deno task build
-deno task build:guest
 ```
 
-On Linux ARM64, `deno task build:runtime` packages the guest runtime for macOS
-distribution. Local launcher builds need that CI artifact from the same source
-revision; see the [launcher build instructions](../README.md#building-from-source).
-
-For host development, set `COMPOSE_UI_ASSETS`, `COMPOSE_SOCKET`,
-`DOCKER_SOCKET` and `ROUTER_SOCKET`, then run `deno task dev`.
+For host development, set `COMPOSE_SOCKET`, `COMPOSE_GATEWAY_SOCKET`, and
+`DOCKER_SOCKET`, then run `deno task dev`.
 
 ## Verification
 
 `deno task test:unit` needs no VM or Docker daemon. The integration suite uses
-real host/guest Workerd processes and disposable Docker/Compose backends;
-it also needs `curl`, `openssl`, extracted Compose UI assets and the Compose
-binary:
+a real host Workerd process and a Compose binary (`curl` and `openssl` are also
+required):
 
 ```sh
-deno task test:integration node_modules/workerd/bin/workerd /path/to/ui /path/to/compose
-deno task test:integration --packaged node_modules/workerd/bin/workerd dist/host-worker /path/to/ui /path/to/compose dist/guest-worker.bin
+deno task test:integration node_modules/workerd/bin/workerd /path/to/docker-compose
+deno task test:integration --packaged node_modules/workerd/bin/workerd dist/host-worker /path/to/docker-compose
 ```
 
-Guest router logs are at `/run/xe-router/workerd.log` inside the VM.
-Routing failures use the startup page's styling and identify Xe Launcher, the
-failing layer, hostname and error code. API calls and WebSocket handshakes get
-the same diagnostic fields as JSON. Errors returned by a reached application
-retain the application's response while the runtime is healthy. Native HTTPS
-passthrough apps own TLS; failures before their handshake completes cannot
-display an HTTP error page.
 ## Script execution locations
 
 `Build/mac/` contains host-worker packaging scripts for the build Mac.
-`Build/linux/` packages the Linux ARM64 guest worker on CI.
-`Runtime/vm/` contains the guest router's startup script and configuration,
-which are baked into the VM image. Tests remain under `tests/`.
+Tests remain under `tests/`.

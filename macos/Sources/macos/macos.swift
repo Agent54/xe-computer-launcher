@@ -200,7 +200,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func makeRuntimeSupervisor() -> ContainerRuntimeSupervisor {
         // Cleanup must not occupy the VM lifecycle client's command queue.
         let maintenanceClient = SmolVMClient()
-        let workerd = workerdServer
         return ContainerRuntimeSupervisor(
             maintenance: ContainerRuntimeMaintenance(
                 stateURL: SmolVMPaths.dataURL.appendingPathComponent("maintenance.json"),
@@ -216,7 +215,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 // Pending storage-folder changes wait for a launcher restart;
                 // a VM-only restart keeps the mount used by the host Compose UI.
                 let stacksURL = await self?.composeServer?.stacksURL
-                return try await SmolVMSetup.start(stacksURL: stacksURL)
+                return try await SmolVMSetup.start(stacksURL: stacksURL) { [weak self] hostStacksURL in
+                    try await self?.retireMismatchedVM(stacksURL: hostStacksURL) ?? false
+                }
             },
             onStatusChanged: { [weak self] snapshot in
                 await MainActor.run {
@@ -224,7 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                     self?.updateRuntimeWarnings(snapshot)
                     self?.renderLauncherIssues()
                 }
-                await workerd.notifyRuntimeChanged()
             }
         )
     }
@@ -793,7 +793,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                     activeComposeSocket = composeSocketURL
                 }
                 do {
-                    try await workerdServer.start(composeSocketURL: composeSocketURL, routerSocketURL: SmolVMSetup.routerSocketURL)
+                    try await workerdServer.start(
+                        composeSocketURL: composeSocketURL,
+                        composeGatewaySocketURL: composeServer?.gatewaySocketURL ?? ComposeServerPaths.gatewaySocketURL
+                    )
                     try maintenanceServer.start()
                 } catch is CancellationError { break }
                 catch { ExternalState.shared.appendLog("workerd", "Host services failed to start: \(error.localizedDescription)") }
@@ -807,7 +810,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 }
                 await RuntimeLogCollector.shared.collect()
                 await runtimeSupervisor.reconcile()
-                await workerdServer.notifyRuntimeChanged()
                 do { try await Task.sleep(for: .seconds(2)) } catch { break }
             }
         }
@@ -1869,6 +1871,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 if alert.runModal() != .alertFirstButtonReturn { return }
             }
         }
+    }
+
+    private func retireMismatchedVM(stacksURL: URL) throws -> Bool {
+        guard !isPreparingForTermination else { return false }
+        let choice = MismatchedVM.ask(stacksURL: stacksURL)
+        guard choice != .keep, !isPreparingForTermination else { return false }
+        // Its listening socket lives in the state folder. The host services
+        // loop binds a fresh one on its next pass.
+        maintenanceServer.stop()
+        if choice == .archive {
+            let archive = try MismatchedVM.archive()
+            ExternalState.shared.appendLog("runtime", "Archived the VM with a different runtime image at \(archive.path)")
+        } else {
+            try MismatchedVM.remove()
+            ExternalState.shared.appendLog("runtime", "Deleted the VM with a different runtime image")
+        }
+        return true
     }
 
     private func renderLauncherIssues() {

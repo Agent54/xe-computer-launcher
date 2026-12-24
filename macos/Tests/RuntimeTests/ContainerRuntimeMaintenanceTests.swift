@@ -459,7 +459,7 @@ struct ContainerRuntimeMaintenanceTests {
             },
             probeDocker: { probes.withLock { $0.removeFirst() } },
             readDiagnostics: { SmolVMMachine(name: "test", state: "running", labels: [:], memory: nil, workload: nil) },
-            resetRouter: {}, reconcileRouter: {}, readHostResources: { nil }, readVMResources: { _ in nil },
+            resetRelay: {}, reconcileRelay: {}, readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { _ in }
         )
         _ = try await supervisor.start()

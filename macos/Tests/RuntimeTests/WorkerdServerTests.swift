@@ -12,6 +12,37 @@ struct WorkerdServerTests {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private var devtoolsAssets: URL { macosRoot.appendingPathComponent(".build/workerd/resources/devtools") }
 
+    private func verifiedMacosRoot() throws -> URL {
+        let fm = FileManager.default
+        try #require(macosRoot.lastPathComponent == "macos", "Expected macos package root: \(macosRoot.path)")
+        try #require(fm.fileExists(atPath: macosRoot.appendingPathComponent("Package.swift").path))
+        try #require(fm.fileExists(atPath: macosRoot.appendingPathComponent("Makefile").path))
+        try #require(fm.fileExists(atPath: macosRoot.appendingPathComponent("Sources/macos").path))
+        return macosRoot
+    }
+
+    private func makeSafeTempDir(name: String) throws -> URL {
+        let parent = URL(fileURLWithPath: "/tmp/xe-test-tmp", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let dir = parent.appendingPathComponent("xe-test-\(name)-\(UUID().uuidString.prefix(8)).xe-test-tmp", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        try Data("\(name)\n".utf8).write(to: dir.appendingPathComponent(".xe-test-temp-dir"), options: .atomic)
+        return dir
+    }
+
+    private func removeSafeTempDir(_ dir: URL, name: String) {
+        let expectedParent = "/tmp/xe-test-tmp"
+        guard dir.deletingLastPathComponent().path == expectedParent,
+              dir.lastPathComponent.hasPrefix("xe-test-\(name)-"),
+              dir.lastPathComponent.hasSuffix(".xe-test-tmp") else { return }
+        let sentinel = dir.appendingPathComponent(".xe-test-temp-dir")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: sentinel.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let content = try? String(contentsOf: sentinel, encoding: .utf8),
+              content == "\(name)\n" else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
     @Test func orphanCleanupOnlySelectsThisAccountsXeWorkerd() {
         let stateURL = URL(fileURLWithPath: "/Users/test/Library/Application Support/dev.xe.computer/workerd")
         let command = "/Applications/Xe Launcher.app/Contents/Helpers/workerd serve --experimental " +
@@ -39,11 +70,13 @@ struct WorkerdServerTests {
     }
 
     @Test func hostLifecycleWithoutVM() async throws {
-        let root = URL(fileURLWithPath: "/tmp/xe-workerd-\(UUID().uuidString.prefix(8))")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let macosRoot = try verifiedMacosRoot()
+        let root = try makeSafeTempDir(name: "workerd")
+        defer { removeSafeTempDir(root, name: "workerd") }
         let binary = macosRoot.appendingPathComponent(".build/workerd/workerd")
-        let assets = macosRoot.appendingPathComponent(".build/compose-ui")
-        try #require(FileManager.default.isExecutableFile(atPath: binary.path), "Run make workerd compose-ui before runtime tests")
+        let composeBinary = macosRoot.appendingPathComponent(".build/compose-server/docker-compose")
+        try #require(FileManager.default.isExecutableFile(atPath: binary.path), "Run make workerd before runtime tests")
+        try #require(FileManager.default.isExecutableFile(atPath: composeBinary.path), "Run make compose-server before runtime tests")
         let config = macosRoot.deletingLastPathComponent().appendingPathComponent("workerd/config.capnp")
         let managementPort = try freePort()
         var routingPort = try freePort()
@@ -62,33 +95,41 @@ struct WorkerdServerTests {
         }
         try maintenance.start()
         defer { maintenance.stop() }
+        let composeSocket = root.appendingPathComponent("compose.sock")
+        let composeGatewaySocket = root.appendingPathComponent("compose-gateway.sock")
+        let compose = ComposeServer(
+            executableURL: composeBinary,
+            stacksURL: root.appendingPathComponent("stacks", isDirectory: true),
+            socketURL: composeSocket,
+            gatewaySocketURL: composeGatewaySocket,
+            relaySocketURL: root.appendingPathComponent("missing-relay.sock"),
+            prepareBuilder: { _ in [:] },
+            log: { _ in }
+        )
+        try await compose.start(dockerSocketURL: root.appendingPathComponent("missing-docker.sock"))
         let logs = LogCollector()
         let server = WorkerdServer(executableURL: binary, configURL: config,
-                                  assetsURL: assets, stateURL: root,
+                                  stateURL: root,
                                   devtoolsURL: devtoolsAssets,
                                   runtimeStatusURL: runtimeStatus,
                                   maintenanceSocketURL: maintenanceSocket,
                                   dockerSocketURL: root.appendingPathComponent("missing-docker.sock"),
                                   managementPort: managementPort, routingPort: routingPort,
                                   tlsPort: tlsPort, log: { logs.lines.append($0) })
-        let absent = root.appendingPathComponent("missing.sock")
-        do { try await server.start(composeSocketURL: absent, routerSocketURL: absent) }
+        do { try await server.start(composeSocketURL: composeSocket, composeGatewaySocketURL: composeGatewaySocket) }
         catch {
+            await compose.stop()
             Issue.record("workerd startup: \(error); logs: \(logs.lines.joined(separator: " | "))")
             throw error
         }
-        await server.notifyRuntimeChanged()
-        let startupList = try Data(contentsOf: runtimeStatus.appendingPathComponent("startup-services.json"))
-        #expect(try JSONSerialization.jsonObject(with: startupList) is [Any])
-        let startupSocket = try #require((try FileManager.default.contentsOfDirectory(atPath: root.path))
-            .first { $0.hasPrefix("s-") && $0.hasSuffix(".sock") })
-        #expect(await UnixSocketHTTP.isReady(at: root.appendingPathComponent(startupSocket), path: "/reconcile"))
         do {
             #expect(server.isRunning)
-            let second = WorkerdServer(executableURL: binary, configURL: config, assetsURL: assets,
+            let second = WorkerdServer(executableURL: binary, configURL: config,
                                        stateURL: root, devtoolsURL: devtoolsAssets,
                                        runtimeStatusURL: runtimeStatus, log: { _ in })
-            await #expect(throws: WorkerdError.self) { try await second.start(composeSocketURL: absent, routerSocketURL: absent) }
+            await #expect(throws: WorkerdError.self) {
+                try await second.start(composeSocketURL: composeSocket, composeGatewaySocketURL: composeGatewaySocket)
+            }
             await second.stop()
             let session = URLSession(configuration: .ephemeral)
             defer { session.invalidateAndCancel() }
@@ -96,7 +137,8 @@ struct WorkerdServerTests {
             request.setValue("127.0.0.1:8094", forHTTPHeaderField: "Host")
             let (html, response) = try await session.data(for: request)
             #expect((response as? HTTPURLResponse)?.statusCode == 200)
-            #expect(html == (try Data(contentsOf: assets.appendingPathComponent("index.html"))))
+            #expect(!html.isEmpty)
+            #expect(String(decoding: html, as: UTF8.self).contains("<!doctype html>") || String(decoding: html, as: UTF8.self).contains("<html"))
             try Data(#"{"phase":"healthy","message":"Ready"}"#.utf8)
                 .write(to: runtimeStatus.appendingPathComponent("status.json"))
             // Initialize disk tracking before cleanup, even with Docker unavailable.
@@ -121,30 +163,11 @@ struct WorkerdServerTests {
             #expect((publicResponse as? HTTPURLResponse)?.statusCode == 200)
             #expect(publicHTML == html)
             let httpsURL = "https://compose-ui.localhost:\(tlsPort)/"
-            let socketPath = try #require((try FileManager.default.contentsOfDirectory(atPath: root.path))
-                .first { $0.hasPrefix("u-") && $0.hasSuffix(".sock") })
-            let direct = Process()
-            direct.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
             let rootCertificate = root.appendingPathComponent("ui-https/root.crt")
-            direct.arguments = ["--disable", "--silent", "--show-error", "--cacert", rootCertificate.path, "--noproxy", "*",
-                                "--unix-socket", root.appendingPathComponent(socketPath).path,
-                                httpsURL]
-            let directOutput = Pipe()
-            direct.standardOutput = directOutput
-            direct.standardError = directOutput
-            try direct.run()
-            direct.waitUntilExit()
-            let directBody = directOutput.fileHandleForReading.readDataToEndOfFile()
-            #expect(direct.terminationStatus == 0,
-                    "direct TLS: \(String(decoding: directBody, as: UTF8.self)); logs: \(logs.lines.joined(separator: " | "))")
-            if direct.terminationStatus == 0 {
-                #expect(directBody.count == html.count,
-                        "direct body: \(String(decoding: directBody.prefix(100), as: UTF8.self))")
-            }
             let wildcard = Process()
             wildcard.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
             wildcard.arguments = ["--disable", "--silent", "--show-error", "--cacert", rootCertificate.path,
-                                  "--noproxy", "*", "--unix-socket", root.appendingPathComponent(socketPath).path,
+                                  "--noproxy", "*", "--resolve", "web_demo.app.localhost:\(tlsPort):127.0.0.1",
                                   "--output", "/dev/null", "--write-out", "%{http_code}",
                                   "https://web_demo.app.localhost:\(tlsPort)/"]
             let wildcardOutput = Pipe()
@@ -189,7 +212,7 @@ struct WorkerdServerTests {
             #expect((apiResponse as? HTTPURLResponse)?.statusCode == 503)
             await server.stop()
             #expect(!server.isRunning)
-            try await server.start(composeSocketURL: absent, routerSocketURL: absent)
+            try await server.start(composeSocketURL: composeSocket, composeGatewaySocketURL: composeGatewaySocket)
             #expect(server.isRunning)
             let publicPID = try #require(server.processIdentifier)
             // Simulate a crash. SIGTERM starts workerd's graceful connection
@@ -200,7 +223,7 @@ struct WorkerdServerTests {
                 try await Task.sleep(for: .milliseconds(50))
             }
             try #require(!server.isRunning)
-            try await server.start(composeSocketURL: absent, routerSocketURL: absent)
+            try await server.start(composeSocketURL: composeSocket, composeGatewaySocketURL: composeGatewaySocket)
             #expect(server.isRunning)
             let restarted = Process()
             restarted.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
@@ -216,30 +239,32 @@ struct WorkerdServerTests {
             if restarted.terminationStatus == 0 { #expect(restartedBody == html) }
         } catch {
             await server.stop()
+            await compose.stop()
             throw error
         }
         await server.stop()
+        await compose.stop()
     }
 
     @Test(arguments: [PrivilegedPortError.approvalRequired, .unavailable, .denied, .invalidSocket])
     func helperFailureStopsStartupBeforeCreatingState(failure: PrivilegedPortError) async throws {
-        let root = URL(fileURLWithPath: "/tmp/xe-workerd-pending-\(UUID().uuidString.prefix(8))")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let macosRoot = try verifiedMacosRoot()
+        let container = try makeSafeTempDir(name: "workerd-pending")
+        defer { removeSafeTempDir(container, name: "workerd-pending") }
+        let root = container.appendingPathComponent("state", isDirectory: true)
         let binary = macosRoot.appendingPathComponent(".build/workerd/workerd")
         let config = macosRoot.deletingLastPathComponent().appendingPathComponent("workerd/config.capnp")
-        let assets = macosRoot.appendingPathComponent(".build/compose-ui")
         try #require(FileManager.default.isExecutableFile(atPath: binary.path))
         try #require(FileManager.default.fileExists(atPath: config.path))
         let server = WorkerdServer(executableURL: binary, configURL: config,
                                    portHelperURL: TestProducts.executable("port-helper"),
-                                   assetsURL: assets,
                                    stateURL: root, devtoolsURL: devtoolsAssets,
                                    runtimeStatusURL: root.appendingPathComponent("status"),
                                    managementPort: try freePort(), routingPort: 80, tlsPort: 443,
                                    acquirePrivilegedSockets: { throw failure }, log: { _ in })
         let absent = root.appendingPathComponent("missing.sock")
         do {
-            try await server.start(composeSocketURL: absent, routerSocketURL: absent)
+            try await server.start(composeSocketURL: absent, composeGatewaySocketURL: absent)
             await server.stop()
             Issue.record("Workerd must not start when the required port helper fails")
         } catch let error as PrivilegedPortError {
@@ -251,14 +276,16 @@ struct WorkerdServerTests {
     }
 
     @Test func missingPortHelperFailsBeforeRequestingSockets() async throws {
-        let root = URL(fileURLWithPath: "/tmp/xe-workerd-missing-\(UUID().uuidString.prefix(8))")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let macosRoot = try verifiedMacosRoot()
+        let container = try makeSafeTempDir(name: "workerd-missing")
+        defer { removeSafeTempDir(container, name: "workerd-missing") }
+        let root = container.appendingPathComponent("state", isDirectory: true)
         let missingHelper = root.appendingPathComponent("missing-port-helper")
         let requested = Mutex(false)
         let server = WorkerdServer(
             executableURL: macosRoot.appendingPathComponent(".build/workerd/workerd"),
             configURL: macosRoot.deletingLastPathComponent().appendingPathComponent("workerd/config.capnp"),
-            portHelperURL: missingHelper, assetsURL: macosRoot.appendingPathComponent(".build/compose-ui"),
+            portHelperURL: missingHelper,
             stateURL: root, devtoolsURL: devtoolsAssets,
             runtimeStatusURL: root.appendingPathComponent("status"),
             routingPort: 80, tlsPort: 443,
@@ -269,7 +296,7 @@ struct WorkerdServerTests {
         )
         let absent = root.appendingPathComponent("missing.sock")
         do {
-            try await server.start(composeSocketURL: absent, routerSocketURL: absent)
+            try await server.start(composeSocketURL: absent, composeGatewaySocketURL: absent)
             await server.stop()
             Issue.record("Workerd must not start without its required port-helper executable")
         } catch WorkerdError.missingResource(let path) {
@@ -278,6 +305,118 @@ struct WorkerdServerTests {
         #expect(!requested.withLock { $0 })
         #expect(!server.isRunning)
         #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
+    @Test func inheritedSocketsServeHTTPAndHTTPSDirectly() async throws {
+        let macosRoot = try verifiedMacosRoot()
+        let root = try makeSafeTempDir(name: "workerd-fd")
+        defer { removeSafeTempDir(root, name: "workerd-fd") }
+        let binary = macosRoot.appendingPathComponent(".build/workerd/workerd")
+        let composeBinary = macosRoot.appendingPathComponent(".build/compose-server/docker-compose")
+        try #require(FileManager.default.isExecutableFile(atPath: binary.path), "Run make workerd before runtime tests")
+        try #require(FileManager.default.isExecutableFile(atPath: composeBinary.path), "Run make compose-server before runtime tests")
+        let config = macosRoot.deletingLastPathComponent().appendingPathComponent("workerd/config.capnp")
+        let managementPort = try freePort()
+        let (httpFD, httpPort) = try listeningLoopbackSocket()
+        let (httpsFD, httpsPort) = try listeningLoopbackSocket()
+        let httpHandle = FileHandle(fileDescriptor: httpFD, closeOnDealloc: true)
+        let httpsHandle = FileHandle(fileDescriptor: httpsFD, closeOnDealloc: true)
+        let composeSocket = root.appendingPathComponent("compose.sock")
+        let composeGatewaySocket = root.appendingPathComponent("compose-gateway.sock")
+        let compose = ComposeServer(
+            executableURL: composeBinary,
+            stacksURL: root.appendingPathComponent("stacks", isDirectory: true),
+            socketURL: composeSocket,
+            gatewaySocketURL: composeGatewaySocket,
+            relaySocketURL: root.appendingPathComponent("missing-relay.sock"),
+            prepareBuilder: { _ in [:] },
+            log: { _ in }
+        )
+        try await compose.start(dockerSocketURL: root.appendingPathComponent("missing-docker.sock"))
+        let logs = LogCollector()
+        let server = WorkerdServer(
+            executableURL: binary, configURL: config,
+            portHelperURL: TestProducts.executable("port-helper"),
+            stateURL: root, devtoolsURL: devtoolsAssets,
+            runtimeStatusURL: root.appendingPathComponent("runtime-status", isDirectory: true),
+            maintenanceSocketURL: root.appendingPathComponent("maintenance.sock"),
+            dockerSocketURL: root.appendingPathComponent("missing-docker.sock"),
+            managementPort: managementPort, routingPort: 80, tlsPort: 443,
+            acquirePrivilegedSockets: { PrivilegedPortSockets(http: httpHandle, https: httpsHandle) },
+            log: { logs.lines.append($0) }
+        )
+        do { try await server.start(composeSocketURL: composeSocket, composeGatewaySocketURL: composeGatewaySocket) }
+        catch {
+            await compose.stop()
+            Issue.record("workerd inherited-fd startup: \(error); logs: \(logs.lines.joined(separator: " | "))")
+            throw error
+        }
+        do {
+            #expect(server.servingStandardPorts)
+            let rootCertificate = root.appendingPathComponent("ui-https/root.crt")
+            let httpCurl = Process()
+            httpCurl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            httpCurl.arguments = ["--disable", "--fail", "--silent", "--show-error", "--noproxy", "*",
+                                  "--connect-to", "compose-ui.localhost:80:127.0.0.1:\(httpPort)",
+                                  "http://compose-ui.localhost/"]
+            let httpOutput = Pipe()
+            httpCurl.standardOutput = httpOutput
+            httpCurl.standardError = httpOutput
+            try httpCurl.run()
+            // Drain the pipe before waitUntilExit so larger responses cannot block on pipe buffer limits.
+            let httpBody = httpOutput.fileHandleForReading.readDataToEndOfFile()
+            httpCurl.waitUntilExit()
+            let httpText = String(decoding: httpBody, as: UTF8.self)
+            #expect(httpCurl.terminationStatus == 0,
+                    "inherited HTTP: \(httpText); logs: \(logs.lines.joined(separator: " | "))")
+            #expect(httpText.contains("<!doctype html>") || httpText.contains("<html"),
+                    "inherited HTTP expected Compose UI HTML, got: \(httpText.prefix(200))")
+
+            let httpsCurl = Process()
+            httpsCurl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            httpsCurl.arguments = ["--disable", "--fail", "--silent", "--show-error", "--cacert", rootCertificate.path, "--noproxy", "*",
+                                   "--connect-to", "compose-ui.localhost:443:127.0.0.1:\(httpsPort)",
+                                   "https://compose-ui.localhost/"]
+            let httpsOutput = Pipe()
+            httpsCurl.standardOutput = httpsOutput
+            httpsCurl.standardError = httpsOutput
+            try httpsCurl.run()
+            let httpsBody = httpsOutput.fileHandleForReading.readDataToEndOfFile()
+            httpsCurl.waitUntilExit()
+            #expect(httpsCurl.terminationStatus == 0,
+                    "inherited HTTPS: \(String(decoding: httpsBody, as: UTF8.self)); logs: \(logs.lines.joined(separator: " | "))")
+            #expect(httpsBody == httpBody)
+        } catch {
+            await server.stop()
+            await compose.stop()
+            throw error
+        }
+        await server.stop()
+        await compose.stop()
+    }
+
+    private func listeningLoopbackSocket() throws -> (Int32, UInt16) {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(fd, 16) == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let found = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &size) }
+        }
+        guard found == 0 else {
+            close(fd)
+            throw POSIXError(.EINVAL)
+        }
+        return (fd, UInt16(bigEndian: address.sin_port))
     }
 
     private func freePort() throws -> UInt16 {

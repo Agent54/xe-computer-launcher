@@ -9,8 +9,8 @@ private actor RuntimeFixture {
     private var diagnostics: [SmolVMMachine]
     private(set) var starts = 0
     private(set) var stops = 0
-    private(set) var routerResets = 0
-    private(set) var routerReconciles = 0
+    private(set) var relayResets = 0
+    private(set) var relayReconciles = 0
 
     init(probes: [Bool], diagnostics: [SmolVMMachine]) {
         self.probes = probes
@@ -27,15 +27,15 @@ private actor RuntimeFixture {
     func diagnostic() -> SmolVMMachine {
         diagnostics.count == 1 ? diagnostics[0] : diagnostics.removeFirst()
     }
-    func resetRouter() { routerResets += 1 }
-    func reconcileRouter() { routerReconciles += 1 }
+    func resetRelay() { relayResets += 1 }
+    func reconcileRelay() { relayReconciles += 1 }
 }
 
 @Suite(.serialized)
 struct ContainerRuntimeSupervisorTests {
-    @Test func routerOutageDegradesStatusWithoutRestartingDocker() async throws {
+    @Test func relayOutageDegradesStatusWithoutRestartingDocker() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../.build/router-status-tests/\(UUID().uuidString)").standardizedFileURL
+            .appendingPathComponent("../../../.build/relay-status-tests/\(UUID().uuidString)").standardizedFileURL
         defer { try? FileManager.default.removeItem(at: root) }
         let attempts = Mutex(0)
         let starts = Mutex(0)
@@ -45,10 +45,10 @@ struct ContainerRuntimeSupervisorTests {
                 starts.withLock { $0 += 1 }
                 return SmolVMStartupResult(machineName: "test", dockerSocketURL: root.appendingPathComponent("docker.sock"))
             }, stopMachine: {}, probeDocker: { true },
-            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRouter: {},
-            reconcileRouter: {
+            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRelay: {},
+            reconcileRelay: {
                 if attempts.withLock({ attempt in attempt += 1; return attempt <= 3 }) {
-                    throw GuestRouterError.unavailable
+                    throw GuestRelayError.unavailable
                 }
             }, readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { _ in }
@@ -60,7 +60,7 @@ struct ContainerRuntimeSupervisorTests {
         await supervisor.reconcile()
         let degraded = await supervisor.snapshot()
         #expect(degraded.phase == .degraded)
-        #expect(degraded.reason == "router_unavailable")
+        #expect(degraded.reason == "relay_unavailable")
         #expect(starts.withLock { $0 } == 1)
         await supervisor.reconcile()
         #expect(await supervisor.snapshot().phase == .healthy)
@@ -113,8 +113,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: {
                 HostResourceSnapshot(
                     cpuPercent: 12.5,
@@ -158,8 +158,8 @@ struct ContainerRuntimeSupervisorTests {
         #expect(snapshot.lastIncident?.memoryLimitBytes == UInt64(4) * 1024 * 1024 * 1024)
         #expect(snapshot.bootId != initialBootId)
         #expect(await fixture.starts == 2)
-        #expect(await fixture.routerResets == 1)
-        #expect(await fixture.routerReconciles == 1)
+        #expect(await fixture.relayResets == 1)
+        #expect(await fixture.relayReconciles == 1)
 
         let data = try Data(contentsOf: root.appendingPathComponent("status.json"))
         let persisted = try JSONDecoder.withISO8601Dates.decode(ContainerRuntimeSnapshot.self, from: data)
@@ -200,8 +200,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil }, readVMResources: { _ in nil },
             sleep: { _ in }, onStatusChanged: { _ in }, log: { _ in }
         )
@@ -230,8 +230,8 @@ struct ContainerRuntimeSupervisorTests {
                     memory: SmolVMMemoryStatus(totalBytes: memory * 1_048_576,
                         availableBytes: gib, freeBytes: gib, buffersBytes: 0, cachedBytes: 0, oomKillCount: 0),
                     workload: nil, pid: Int32(memory), memoryMiB: memory)
-            }, resetRouter: { events.withLock { $0.append("reset router") } },
-            reconcileRouter: { events.withLock { $0.append("restore router") } },
+            }, resetRelay: { events.withLock { $0.append("reset relay") } },
+            reconcileRelay: { events.withLock { $0.append("restore relay") } },
             readHostResources: {
                 HostResourceSnapshot(cpuPercent: nil, cpuCount: 8, memoryUsedBytes: 15 * gib,
                     memoryTotalBytes: 16 * gib, diskUsedBytes: 99 * gib, diskTotalBytes: 100 * gib)
@@ -244,7 +244,7 @@ struct ContainerRuntimeSupervisorTests {
         try await supervisor.restart()
         let snapshot = await supervisor.snapshot()
         #expect(appliedMemory.withLock { $0 } == [4096, 8192])
-        #expect(events.withLock { $0 } == ["start:4096", "reset router", "start:8192", "restore router"])
+        #expect(events.withLock { $0 } == ["start:4096", "reset relay", "start:8192", "restore relay"])
         #expect(phases.withLock { $0 } == [.starting, .healthy, .restarting, .healthy])
         #expect(snapshot.memoryTotalBytes == 8 * gib)
         #expect(snapshot.bootId != initialBootId)
@@ -276,7 +276,7 @@ struct ContainerRuntimeSupervisorTests {
                 }
                 return result
             }, stopMachine: {}, probeDocker: { await fixture.probe() },
-            readDiagnostics: { await fixture.diagnostic() }, resetRouter: {}, reconcileRouter: {},
+            readDiagnostics: { await fixture.diagnostic() }, resetRelay: {}, reconcileRelay: {},
             readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { message in messages.withLock { $0.append(message) } }
         )
@@ -330,7 +330,7 @@ struct ContainerRuntimeSupervisorTests {
                 }
                 return SmolVMStartupResult(machineName: "test", dockerSocketURL: root.appendingPathComponent("docker.sock"))
             }, stopMachine: {}, probeDocker: { true },
-            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRouter: {}, reconcileRouter: {},
+            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRelay: {}, reconcileRelay: {},
             readHostResources: { nil }, readVMResources: { _ in nil }, onStatusChanged: { _ in }, log: { _ in }
         )
         let startup = Task { try await supervisor.start() }
@@ -369,7 +369,7 @@ struct ContainerRuntimeSupervisorTests {
                 events.withLock { $0.append("start") }
                 return SmolVMStartupResult(machineName: "test", dockerSocketURL: root.appendingPathComponent("docker.sock"))
             }, stopMachine: {}, probeDocker: { true },
-            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRouter: {}, reconcileRouter: {},
+            readDiagnostics: { self.machine(oomKillCount: 0) }, resetRelay: {}, reconcileRelay: {},
             readHostResources: { nil }, readVMResources: { _ in nil }, onStatusChanged: { _ in }, log: { _ in }
         )
         try await supervisor.start()
@@ -400,7 +400,7 @@ struct ContainerRuntimeSupervisorTests {
                 await iterator.next()
                 return false
             }, readDiagnostics: { self.machine(oomKillCount: 0, workloadExited: true) },
-            resetRouter: {}, reconcileRouter: {}, readHostResources: { nil }, readVMResources: { _ in nil },
+            resetRelay: {}, reconcileRelay: {}, readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { _ in }
         )
         try await supervisor.start()
@@ -439,7 +439,7 @@ struct ContainerRuntimeSupervisorTests {
             startMachine: { throw SmolVMSetupError.dockerSocketUnavailable("test.sock") },
             stopMachine: {}, probeDocker: { false },
             readDiagnostics: { machine(oomKillCount: 1, workloadOOM: true) },
-            resetRouter: {}, reconcileRouter: {}, readHostResources: { nil }, readVMResources: { _ in nil },
+            resetRelay: {}, reconcileRelay: {}, readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { logStore.append("runtime", $0) }
         )
         do {
@@ -468,7 +468,7 @@ struct ContainerRuntimeSupervisorTests {
             statusStore: ContainerRuntimeStatusStore(directoryURL: root),
             startMachine: { starts.withLock { $0 += 1 }; throw failure },
             stopMachine: {}, probeDocker: { false }, readDiagnostics: { throw failure },
-            resetRouter: {}, reconcileRouter: {},
+            resetRelay: {}, reconcileRelay: {},
             readHostResources: {
                 HostResourceSnapshot(cpuPercent: nil, cpuCount: 8, memoryUsedBytes: used.withLock { $0 },
                     memoryTotalBytes: 16 * gib, diskUsedBytes: nil, diskTotalBytes: nil)
@@ -583,8 +583,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil },
             readVMResources: { _ in nil },
             sleep: { _ in },
@@ -600,7 +600,7 @@ struct ContainerRuntimeSupervisorTests {
         #expect((await supervisor.snapshot()).phase == .healthy)
         #expect((await supervisor.snapshot()).bootId == initialBootId)
         #expect(await fixture.starts == 1)
-        #expect(await fixture.routerResets == 0)
+        #expect(await fixture.relayResets == 0)
     }
 
     @Test func preparingHostListenersClearsAStaleHealthySnapshot() async throws {
@@ -616,8 +616,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil },
             readVMResources: { _ in nil },
             sleep: { _ in },
@@ -658,8 +658,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil },
             readVMResources: { _ in nil },
             sleep: { _ in },
@@ -691,8 +691,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil },
             readVMResources: { _ in nil },
             onStatusChanged: { _ in },
@@ -707,7 +707,7 @@ struct ContainerRuntimeSupervisorTests {
         #expect((await supervisor.snapshot()).phase == .healthy)
         #expect(await fixture.starts == 1)
         #expect(await fixture.stops == 0)
-        #expect(await fixture.routerResets == 0)
+        #expect(await fixture.relayResets == 0)
     }
 
     @Test func lateDockerReadinessClearsStartupFailureWithoutAnotherStart() async throws {
@@ -720,8 +720,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: { await fixture.stop() },
             probeDocker: { await fixture.probe() },
             readDiagnostics: { await fixture.diagnostic() },
-            resetRouter: { await fixture.resetRouter() },
-            reconcileRouter: { await fixture.reconcileRouter() },
+            resetRelay: { await fixture.resetRelay() },
+            reconcileRelay: { await fixture.reconcileRelay() },
             readHostResources: { nil },
             readVMResources: { _ in nil },
             onStatusChanged: { _ in },
@@ -738,7 +738,7 @@ struct ContainerRuntimeSupervisorTests {
         await supervisor.reconcile()
         #expect((await supervisor.snapshot()).phase == .healthy)
         #expect(await fixture.starts == 0)
-        #expect(await fixture.routerResets == 0)
+        #expect(await fixture.relayResets == 0)
     }
 
     @Test func startupFailurePublishesAndRetainsTheActualDockerError() async throws {
@@ -753,8 +753,8 @@ struct ContainerRuntimeSupervisorTests {
             stopMachine: {},
             probeDocker: { false },
             readDiagnostics: { throw failure },
-            resetRouter: {},
-            reconcileRouter: {},
+            resetRelay: {},
+            reconcileRelay: {},
             readHostResources: { nil },
             readVMResources: { _ in nil },
             onStatusChanged: { _ in },
@@ -812,7 +812,7 @@ struct RuntimeShutdownSafetyTests {
                 await iterator.next()
                 return SmolVMStartupResult(machineName: "test", dockerSocketURL: root.appendingPathComponent("docker.sock"))
             }, stopMachine: {}, probeDocker: { true }, readDiagnostics: { throw CancellationError() },
-            resetRouter: {}, reconcileRouter: {}, readHostResources: { nil }, readVMResources: { _ in nil },
+            resetRelay: {}, reconcileRelay: {}, readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { _ in }, log: { _ in }
         )
         let startup = Task { try await supervisor.start() }
@@ -846,7 +846,7 @@ struct RuntimeShutdownSafetyTests {
             statusStore: ContainerRuntimeStatusStore(directoryURL: root),
             startMachine: { SmolVMStartupResult(machineName: "test", dockerSocketURL: root.appendingPathComponent("docker.sock")) },
             stopMachine: { throw MaintenanceFailure("VM still running") }, probeDocker: { true },
-            readDiagnostics: { throw CancellationError() }, resetRouter: {}, reconcileRouter: {},
+            readDiagnostics: { throw CancellationError() }, resetRelay: {}, reconcileRelay: {},
             readHostResources: { nil }, readVMResources: { _ in nil },
             onStatusChanged: { snapshot in phases.withLock { $0.append(snapshot.phase) } }, log: { _ in }
         )

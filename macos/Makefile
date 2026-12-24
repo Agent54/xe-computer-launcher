@@ -24,6 +24,7 @@ SMOL_RUNTIME_STAGE = $(BUILD_DIR)/smol-runtime/SmolRuntime
 SMOL_RUNTIME = $(HELPERS)/SmolRuntime
 SMOL_RUNTIME_RESOURCES = $(RESOURCES)/SmolRuntime
 COMPOSE_SERVER_STAGE = $(BUILD_DIR)/compose-server/docker-compose
+COMPOSE_RELAY_STAGE = $(BUILD_DIR)/compose-server/compose-relay
 COMPOSE_SERVER = $(HELPERS)/docker-compose
 XE_CONNECT_STAGE = $(BUILD_DIR)/xe-connect/xe-connect
 XE_CONNECT = $(HELPERS)/xe-connect
@@ -32,8 +33,6 @@ BUILDX = $(HELPERS)/buildx
 WORKERD_STAGE = $(BUILD_DIR)/workerd/workerd
 WORKERD = $(HELPERS)/workerd
 PORT_HELPER = $(MACOS_DIR)/port-helper
-COMPOSE_UI_STAGE = $(BUILD_DIR)/compose-ui
-GUEST_ROUTER_ASSET_DIR ?=
 DMG_NAME = $(APP_NAME).dmg
 ENTITLEMENTS = Sources/macos/Entitlements.plist
 SMOL_ENTITLEMENTS = Sources/macos/SmolVMEntitlements.plist
@@ -53,7 +52,7 @@ NOTARY_KEYCHAIN_ARG = $(if $(strip $(NOTARY_KEYCHAIN)),--keychain "$(NOTARY_KEYC
 DEVELOPMENT_ID ?= $(shell /usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/awk -F '"' '/"Apple Development:/{print $$2; exit}')
 DEVELOPMENT_SIGN_IDENTITY = $(if $(strip $(DEVELOPMENT_ID)),$(DEVELOPMENT_ID),-)
 
-.PHONY: all clean build test smol-runtime compose-server workerd compose-ui package sign-sparkle sign-smol-runtime sign-compose-server sign-workerd sign-port-helper verify-workerd verify-port-helper verify-smol-runtime verify-compose-server bundle run release release-sign check notarize dmg notarize-dmg dev-dmg verify-sparkle
+.PHONY: all clean build test smol-runtime compose-server workerd package sign-sparkle sign-smol-runtime sign-compose-server sign-workerd sign-port-helper verify-workerd verify-port-helper verify-smol-runtime verify-compose-server bundle run release release-sign check notarize dmg notarize-dmg dev-dmg verify-sparkle
 
 all: release
 
@@ -62,14 +61,14 @@ build:
 
 # One SwiftPM build produces the launcher, helpers, and tests in the same
 # configuration. Packaging below consumes that tested launcher binary.
-test: workerd compose-ui compose-server container-tools
+test: workerd compose-server container-tools
 	@BUILD_CONFIG="$(BUILD_CONFIG)" /bin/bash Tests/run-tests.sh $(SWIFT_BUILD_FLAGS)
 
 smol-runtime:
 	@SMOLVM_ASSET_DIR="$(SMOLVM_ASSET_DIR)" /bin/bash Build/mac/stage-smol-runtime.sh "$(SMOL_RUNTIME_STAGE)"
 
 compose-server:
-	@/bin/bash Build/mac/stage-compose-server.sh "$(COMPOSE_SERVER_STAGE)"
+	@/bin/bash Build/mac/stage-compose-server.sh "$(COMPOSE_SERVER_STAGE)" "$(COMPOSE_RELAY_STAGE)"
 
 .PHONY: xe-connect sign-xe-connect verify-xe-connect
 xe-connect:
@@ -88,7 +87,6 @@ verify-buildx:
 workerd:
 	cd ../workerd && deno install --frozen
 	cd ../workerd && deno task build
-	cd ../workerd && deno task build:guest
 	@file ../workerd/node_modules/workerd/bin/workerd | grep -q 'Mach-O 64-bit executable arm64'
 	@mkdir -p "$(BUILD_DIR)/workerd/resources"
 	@cp ../workerd/node_modules/workerd/bin/workerd "$(WORKERD_STAGE)"
@@ -96,23 +94,20 @@ workerd:
 		printf 'WORKERD_VERSION=%s\n' "$$version" > "$(BUILD_DIR)/workerd/Workerd.lock"
 	@rsync -a --delete ../workerd/dist/host-worker/ "$(BUILD_DIR)/workerd/resources/"
 
-compose-ui:
-	@/bin/bash Build/mac/stage-compose-ui.sh "$(COMPOSE_UI_STAGE)"
-
-.PHONY: guest-worker
-guest-worker: workerd
-	@test -f "$(if $(GUEST_ROUTER_ASSET_DIR),$(GUEST_ROUTER_ASSET_DIR),../workerd/dist/guest-runtime)/checksums.txt" || { echo 'Provide the Linux ARM64 guest-worker CI artifact via GUEST_ROUTER_ASSET_DIR.' >&2; exit 1; }
-	@cd "$(if $(GUEST_ROUTER_ASSET_DIR),$(GUEST_ROUTER_ASSET_DIR),../workerd/dist/guest-runtime)" && shasum -a 256 --check checksums.txt
-	@mkdir -p "$(BUILD_DIR)/guest-worker"
-	@rsync -a --delete --delete-excluded --include='/workerd' --include='/lib/***' --include='/licenses/***' --exclude='*' "$(if $(GUEST_ROUTER_ASSET_DIR),$(GUEST_ROUTER_ASSET_DIR),../workerd/dist/guest-runtime)/" "$(BUILD_DIR)/guest-worker/"
-	@cp ../workerd/dist/guest-worker.bin ../workerd/Runtime/vm/start-router.sh "$(BUILD_DIR)/guest-worker/"
-	@chmod 755 "$(BUILD_DIR)/guest-worker/workerd" "$(BUILD_DIR)/guest-worker/lib/ld-linux-aarch64.so.1"
-	@cd "$(BUILD_DIR)/guest-worker" && shasum -a 256 workerd guest-worker.bin lib/* licenses/* start-router.sh > checksums.txt
-	@cd "$(BUILD_DIR)/guest-worker" && shasum -a 256 --check checksums.txt
+.PHONY: guest-relay
+guest-relay: compose-server
+	@test -n "$(BUILD_DIR)" && test "$(BUILD_DIR)" != "/"
+	@rm -rf -- "$(BUILD_DIR)/guest-relay"
+	@mkdir -p "$(BUILD_DIR)/guest-relay"
+	@cp "$(COMPOSE_RELAY_STAGE)" "$(BUILD_DIR)/guest-relay/compose-relay"
+	@cp Runtime/vm/start-relay.sh "$(BUILD_DIR)/guest-relay/start-relay.sh"
+	@chmod 755 "$(BUILD_DIR)/guest-relay/compose-relay" "$(BUILD_DIR)/guest-relay/start-relay.sh"
+	@cd "$(BUILD_DIR)/guest-relay" && shasum -a 256 compose-relay start-relay.sh > checksums.txt
+	@cd "$(BUILD_DIR)/guest-relay" && shasum -a 256 --check checksums.txt
 
 .PHONY: launcher-runtime
-launcher-runtime: smol-runtime guest-worker
-	@/bin/bash Build/mac/build-launcher-image.sh "$(SMOL_RUNTIME_STAGE)" "$(BUILD_DIR)/guest-worker"
+launcher-runtime: smol-runtime guest-relay
+	@/bin/bash Build/mac/build-launcher-image.sh "$(SMOL_RUNTIME_STAGE)" "$(BUILD_DIR)/guest-relay"
 
 package: test launcher-runtime xe-connect
 	@echo "Creating app package..."
@@ -146,9 +141,7 @@ package: test launcher-runtime xe-connect
 	@cp Sources/macos/PortHelperLaunchDaemon.plist "$(CONTENTS)/Library/LaunchDaemons/dev.xe.computer.ports.plist"
 	@cp "$(BUILD_DIR)/workerd/Workerd.lock" "$(RESOURCES)/Workerd.lock"
 	@rsync -a --delete "$(BUILD_DIR)/workerd/resources/" "$(RESOURCES)/Worker/"
-	@rm -rf "$(RESOURCES)/GuestWorker"
-	@rsync -a --delete "$(COMPOSE_UI_STAGE)/" "$(RESOURCES)/compose-ui/"
-	@cp ComposeUI.lock "$(RESOURCES)/"
+	@rm -rf "$(RESOURCES)/GuestWorker" "$(RESOURCES)/compose-ui" "$(RESOURCES)/ComposeUI.lock"
 	@rm -f "$(RESOURCES)/Workerd.package.json"
 	@echo "App package created at $(APP_BUNDLE)"
 

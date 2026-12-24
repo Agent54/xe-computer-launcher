@@ -129,8 +129,8 @@ actor ContainerRuntimeSupervisor {
     typealias StopMachine = @Sendable () async throws -> Void
     typealias ProbeDocker = @Sendable () async -> Bool
     typealias ReadDiagnostics = @Sendable () async throws -> SmolVMMachine
-    typealias RouterReset = @Sendable () async -> Void
-    typealias RouterReconcile = @Sendable () async throws -> Void
+    typealias RelayReset = @Sendable () async -> Void
+    typealias RelayReconcile = @Sendable () async throws -> Void
     typealias ReadHostResources = @Sendable () async -> HostResourceSnapshot?
     typealias ReadVMResources = @Sendable (SmolVMMachine?) async -> VMResourceSnapshot?
     typealias Sleep = @Sendable (Duration) async throws -> Void
@@ -153,8 +153,8 @@ actor ContainerRuntimeSupervisor {
     private let stopMachine: StopMachine
     private let probeDocker: ProbeDocker
     private let readDiagnostics: ReadDiagnostics
-    private let resetRouter: RouterReset
-    private let reconcileRouter: RouterReconcile
+    private let resetRelay: RelayReset
+    private let reconcileRelay: RelayReconcile
     private let readHostResources: ReadHostResources
     private let readVMResources: ReadVMResources
     private let sleep: Sleep
@@ -165,7 +165,7 @@ actor ContainerRuntimeSupervisor {
 
     private var state = State.idle
     private var consecutiveFailures = 0
-    private var routerFailures = 0
+    private var relayFailures = 0
     private var recoveryDates: [Date] = []
     private var lastDiagnosticsAt = Date.distantPast
     private var lastDiagnostics: SmolVMMachine?
@@ -191,8 +191,8 @@ actor ContainerRuntimeSupervisor {
         readDiagnostics: @escaping ReadDiagnostics = {
             try await SmolVMClient.shared.machineStatus(named: SmolVMSetup.machineName)
         },
-        resetRouter: @escaping RouterReset = { GuestRouter.shared.reset() },
-        reconcileRouter: @escaping RouterReconcile = { try await GuestRouter.shared.reconcile() },
+        resetRelay: @escaping RelayReset = { GuestRelay.shared.reset() },
+        reconcileRelay: @escaping RelayReconcile = { try await GuestRelay.shared.reconcile() },
         readHostResources: @escaping ReadHostResources = { await HostResourceSampler.shared.snapshot() },
         readVMResources: @escaping ReadVMResources = { await VMResourceSampler.snapshot(machine: $0) },
         sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
@@ -208,8 +208,8 @@ actor ContainerRuntimeSupervisor {
         self.stopMachine = stopMachine
         self.probeDocker = probeDocker
         self.readDiagnostics = readDiagnostics
-        self.resetRouter = resetRouter
-        self.reconcileRouter = reconcileRouter
+        self.resetRelay = resetRelay
+        self.reconcileRelay = reconcileRelay
         self.readHostResources = readHostResources
         self.readVMResources = readVMResources
         self.sleep = sleep
@@ -236,7 +236,7 @@ actor ContainerRuntimeSupervisor {
         await loadIncidentIfNeeded()
         let previousIncidentID = lastIncident?.id
         state = .starting
-        routerFailures = 0
+        relayFailures = 0
         outageWasOOM = false
         bootId = UUID().uuidString
         reportedMemoryPressure = false
@@ -245,11 +245,11 @@ actor ContainerRuntimeSupervisor {
         do {
             if restarting {
                 await maintenance?.pause()
-                await resetRouter()
+                await resetRelay()
             }
             try Task.checkCancellation()
             let result = try await startMachine()
-            if restarting { try await reconcileRouter() }
+            if restarting { try await reconcileRelay() }
             consecutiveFailures = 0
             if restarting { recoveryDates.removeAll() }
             if let diagnostics = try? await readDiagnostics() {
@@ -318,24 +318,24 @@ actor ContainerRuntimeSupervisor {
                   state != .stopped, state != .recovering, state != .starting else { return }
             consecutiveFailures = 0
             do {
-                try await reconcileRouter()
+                try await reconcileRelay()
             } catch is CancellationError {
                 return
             } catch {
                 guard bootId == checkedBootId, !lifecycleBusy,
                       state != .stopped, state != .recovering, state != .starting else { return }
-                routerFailures += 1
-                if routerFailures >= configuration.failureThreshold {
+                relayFailures += 1
+                if relayFailures >= configuration.failureThreshold {
                     state = .degraded
                     await publish(phase: .degraded,
                         message: "Application routing is unavailable; Docker is responding. Check the runtime log.",
-                        reason: "router_unavailable", memory: lastDiagnostics?.memory)
+                        reason: "relay_unavailable", memory: lastDiagnostics?.memory)
                 }
                 return
             }
             guard bootId == checkedBootId, !lifecycleBusy,
                   state != .stopped, state != .recovering, state != .starting else { return }
-            routerFailures = 0
+            relayFailures = 0
             if state == .degraded || state == .failed {
                 state = .healthy
                 await publish(
@@ -355,7 +355,7 @@ actor ContainerRuntimeSupervisor {
 
         await maintenance?.pause()
 
-        routerFailures = 0
+        relayFailures = 0
 
         // A timed-out startup or exhausted recovery can still finish later.
         // Observe it without scheduling another restart.
@@ -524,7 +524,7 @@ actor ContainerRuntimeSupervisor {
         )
         log("Warning: " + message)
 
-        await resetRouter()
+        await resetRelay()
         bootId = UUID().uuidString
         reportedMemoryPressure = false
         await publish(
@@ -538,7 +538,7 @@ actor ContainerRuntimeSupervisor {
         do {
             try await sleep(configuration.recoveryBackoff)
             _ = try await startMachine()
-            try await reconcileRouter()
+            try await reconcileRelay()
             if let diagnostics = try? await readDiagnostics() { observeDiagnostics(diagnostics) }
             if wasOOM, lastIncident?.id == incidentID { lastIncident?.restartedAt = now() }
             consecutiveFailures = 0

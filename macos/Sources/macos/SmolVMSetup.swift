@@ -10,7 +10,7 @@ struct SmolVMStartupResult: Sendable {
 enum SmolVMSetup {
     static let machineName = "xe-launcher"
     static let dockerSocketURL = SmolVMPaths.socketsURL.appendingPathComponent("docker.sock")
-    static let routerSocketURL = SmolVMPaths.socketsURL.appendingPathComponent("workerd.sock")
+    static let relaySocketURL = RuntimeSocketPaths.shared.relaySocketURL
     static let guestStacksDirectory = "/stacks"
     static let guestWorkspacesDirectory = "/storage/workspaces"
     static let runtimeFormat = "xe-launcher-1"
@@ -35,26 +35,40 @@ enum SmolVMSetup {
     static var resources: ContainerVMResources { ContainerVMResources(settings: ExternalState.shared.settings.rawData) }
     static var memoryMiB: UInt32 { resources.memoryMiB }
 
-    static func start(stacksURL: URL? = nil, virtualizationAvailable: Bool = VirtualizationSupport.isAvailable) async throws -> SmolVMStartupResult {
+    /// Called with the stopped VM's host stacks folder. Returns true after the
+    /// old VM state was archived or removed; false keeps the VM untouched.
+    typealias RecreateMismatchedVM = @Sendable (_ stacksURL: URL) async throws -> Bool
+
+    static func start(
+        stacksURL: URL? = nil, virtualizationAvailable: Bool = VirtualizationSupport.isAvailable,
+        recreateMismatchedVM: RecreateMismatchedVM? = nil
+    ) async throws -> SmolVMStartupResult {
         let startedAt = ContinuousClock.now
         try Task.checkCancellation()
         guard virtualizationAvailable else { throw SmolVMSetupError.virtualizationUnavailable }
         let client = SmolVMClient.shared
         let dns = try DNSConfiguration(settings: ExternalState.shared.settings.rawData)
         let configuredResources = resources
-        let stacksVolume = "\((stacksURL ?? Self.stacksURL).path):\(guestStacksDirectory):rw"
+        let hostStacksURL = stacksURL ?? Self.stacksURL
+        let stacksVolume = "\(hostStacksURL.path):\(guestStacksDirectory):rw"
         let machines = try await client.listMachines()
         try Task.checkCancellation()
-        let existing = machines.first { $0.name == machineName }
+        var existing = machines.first { $0.name == machineName }
         let bundledRevision = try imageRevision(from: String(
             contentsOf: SmolVMPaths.composeArtifactURL.deletingLastPathComponent().appendingPathComponent("Builder.lock"),
             encoding: .utf8
         ))
         // The VM image owns its engines. An old image cannot be upgraded by
         // mounting replacement executables from the launcher.
-        if let existing, existing.labels?["dev.xe.computer.runtime-format"] != runtimeFormat ||
-            existing.labels?["dev.xe.computer.runtime-image"] != bundledRevision {
-            throw ContainerBuildTools.Failure("This VM uses a different runtime image. Back up its container data and explicitly recreate it with the bundled image; automatic migration is not supported.")
+        if let current = existing, current.labels?["dev.xe.computer.runtime-format"] != runtimeFormat ||
+            current.labels?["dev.xe.computer.runtime-image"] != bundledRevision {
+            guard let recreateMismatchedVM else { throw SmolVMSetupError.runtimeImageMismatch }
+            // Its disks must be closed before the state folder can be moved.
+            try await stop()
+            try Task.checkCancellation()
+            guard try await recreateMismatchedVM(hostStacksURL) else { throw SmolVMSetupError.runtimeImageMismatch }
+            ExternalState.shared.appendLog("runtime", "Creating a new VM with runtime image \(bundledRevision)")
+            existing = nil
         }
         let existingStatus = existing != nil ? try await client.machineStatus(named: machineName) : nil
         let currentDiskGiB = existingStatus?.storageGiB
@@ -80,7 +94,7 @@ enum SmolVMSetup {
                 volumes: [stacksVolume],
                 exposedSockets: [
                     "/var/run/docker.sock:\(dockerSocketURL.path)",
-                    "/run/xe-router/workerd.sock:\(routerSocketURL.path)",
+                    "/run/xe/compose-relay.sock:\(relaySocketURL.path)",
                 ],
                 labels: [
                     "dev.xe.computer.owner": "launcher",
@@ -175,7 +189,7 @@ enum SmolVMSetup {
     }
 
     private static func removeStaleSocketIfPresent() {
-        for socket in [dockerSocketURL, routerSocketURL] {
+        for socket in [dockerSocketURL, relaySocketURL] {
             do { try removeSocketIfPresent(at: socket) }
             catch { ExternalState.shared.appendLog("runtime", error.localizedDescription) }
         }
@@ -204,11 +218,14 @@ enum SmolVMSetupError: LocalizedError, Sendable {
     case dockerSocketUnavailable(String)
     case dockerStartupFailed(String)
     case unsafeSocketPath(String)
+    case runtimeImageMismatch
 
     var errorDescription: String? {
         switch self {
         case .virtualizationUnavailable:
             return VirtualizationSupport.unavailableWarning
+        case .runtimeImageMismatch:
+            return "This VM uses a different runtime image and was left unchanged. Relaunch Xe Launcher, or hold Option and choose Restart VM, to archive or replace it."
         case .dockerSocketUnavailable(let path):
             return "SmolVM started, but its Docker API did not become ready at \(path)."
         case .dockerStartupFailed(let detail):

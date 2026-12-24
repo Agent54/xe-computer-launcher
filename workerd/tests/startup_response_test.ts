@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { applicationStarting } from '../app-startup.js';
 import { routingErrorResponse, startupResponse } from '../startup-response.js';
 
-const service = { service: 'web', state: 'restarting' };
 const navigation = () => new Request('https://web.app.localhost/', { headers: { Accept: 'text/html' } });
+const restartingOptions = {
+  name: 'web',
+  message: 'Restarting…',
+  payload: { app: 'web', state: 'restarting', message: 'Restarting…' },
+};
 
 Deno.test('restart-loop placeholders expose the current state in HTML and existing JSON responses', async () => {
-  const response = applicationStarting(navigation(), service);
+  const response = startupResponse(navigation(), restartingOptions);
   const html = await response.text();
   assert.match(html, /<title>web · Restarting<\/title>/);
   assert.match(html, /role="status">Restarting…<\/p>/);
@@ -16,14 +19,14 @@ Deno.test('restart-loop placeholders expose the current state in HTML and existi
   const [, nonce] = html.match(/<script nonce="([^"]+)">/) ?? [];
   assert(nonce);
   assert.match(response.headers.get('content-security-policy')!, new RegExp(`script-src 'nonce-${nonce}'`));
-  const json = await applicationStarting(new Request('https://web.app.localhost/', {
+  const json = await startupResponse(new Request('https://web.app.localhost/', {
     headers: { Accept: 'application/json' },
-  }), service).json();
+  }), restartingOptions).json();
   assert.deepEqual(json, { app: 'web', state: 'restarting', message: 'Restarting…' });
 });
 
 Deno.test('Cancel stops the reload timer and all later retry requests without calling an API', async () => {
-  const html = await applicationStarting(navigation(), service).text();
+  const html = await startupResponse(navigation(), restartingOptions).text();
   const [, script] = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/) ?? [];
   assert(script);
   const elements = new Map<string, { hidden: boolean; disabled: boolean; textContent: string;
@@ -60,7 +63,12 @@ Deno.test('Cancel stops the reload timer and all later retry requests without ca
 });
 
 Deno.test('failed placeholders have no retry script or Cancel and keep errors escaped', async () => {
-  const html = await applicationStarting(navigation(), service, '<script>alert(1)</script>').text();
+  const html = await startupResponse(navigation(), {
+    name: 'web',
+    message: '<script>alert(1)</script>',
+    failed: true,
+    payload: { app: 'web', state: 'failed', message: '<script>alert(1)</script>' },
+  }).text();
   assert.doesNotMatch(html, /<script|startup-cancel|http-equiv="refresh"/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /Try again/);
@@ -75,26 +83,26 @@ Deno.test('runtime recovery placeholders also show Restarting and HEAD responses
 
 Deno.test('routing errors share the startup design and identify their source without replaying requests', async () => {
   const request = new Request('https://t3-code_harness-t3-code.app.localhost/', { headers: { Accept: 'text/html' } });
-  const options = { source: 'Guest router', code: 'container_connection_failed', status: 503 };
+  const options = { source: 'Application gateway', code: 'app_route_unavailable', status: 503 };
   const response = routingErrorResponse(request, 'App <offline> & unavailable', options);
   const html = await response.text();
   assert.match(html, /--background: #000000/);
   assert.match(html, /Unable to open app · Xe Launcher/);
-  assert.match(html, /Xe Launcher · Guest router/);
+  assert.match(html, /Xe Launcher · Application gateway/);
   assert.match(html, /t3-code_harness-t3-code.app.localhost/);
-  assert.match(html, /503 · container_connection_failed/);
+  assert.match(html, /503 · app_route_unavailable/);
   assert.match(html, /App &lt;offline&gt; &amp; unavailable/);
   assert.doesNotMatch(html, /<script|http-equiv="refresh"|Unable to start/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('retry-after'), null);
-  assert.equal(response.headers.get('x-xe-error-source'), 'Guest router');
+  assert.equal(response.headers.get('x-xe-error-source'), 'Application gateway');
   assert.equal(await routingErrorResponse(new Request(request, { method: 'HEAD' }), 'Offline', options).text(), '');
   const requests: RequestInit[] = [{ method: 'POST', body: 'do not replay' }, { headers: { Upgrade: 'websocket' } },
     { headers: { Accept: 'application/json' } }];
   for (const init of requests) {
     const api = routingErrorResponse(new Request(request, init), 'Offline', options);
     assert.equal(api.headers.get('content-type'), 'application/json');
-    assert.deepEqual(await api.json(), { ok: false, error: options.code, source: 'Xe Launcher · Guest router',
+    assert.deepEqual(await api.json(), { ok: false, error: options.code, source: 'Xe Launcher · Application gateway',
       host: 't3-code_harness-t3-code.app.localhost', message: 'Offline' });
   }
 });

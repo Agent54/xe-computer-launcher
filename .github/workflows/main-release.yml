@@ -15,16 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  guest-worker:
-    uses: ./.github/workflows/guest-worker.yml
   release:
-    needs: guest-worker
     runs-on: [self-hosted, macOS, ARM64, xe-mac]
     # Delta generation extracts and compares up to four complete application
     # bundles in addition to the normal signed/notarized release build.
     timeout-minutes: 90
     env:
-      GUEST_ROUTER_ASSET_DIR: ${{ github.workspace }}/workerd/dist/guest-runtime
       NOTARY_PROFILE: notarytool-profile
       SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
       # Detect hypervisor support unless the repository variable disables it.
@@ -48,11 +44,6 @@ jobs:
         env:
           XE_CI_MAC_PASSWORD: ${{ secrets.XE_CI_MAC_PASSWORD }}
         run: bash macos/Tests/Integration/cleanup-ci.sh
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: guest-worker
-          path: workerd/dist/guest-runtime
 
       - name: Test release version calculation
         run: bash macos/Tests/Integration/test-release-version.sh
@@ -322,7 +313,7 @@ jobs:
           }
 
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Configure SMOLVM_GITHUB_TOKEN with read access to Agent54/smol-compose, Agent54/compose-server, and Agent54/compose-ui."
+            echo "::error::Configure SMOLVM_GITHUB_TOKEN with read access to Agent54/smol-compose and Agent54/compose-server."
             exit 1
           fi
           report_storage

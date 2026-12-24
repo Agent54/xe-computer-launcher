@@ -13,6 +13,40 @@ struct VMImageTests {
         }
     }
 
+    @Test func archivingMismatchedVMMovesTheWholeStateFolder() throws {
+        let directory = workspaceDirectory()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: directory) }
+        let smol = directory.appendingPathComponent("smol")
+        let archives = directory.appendingPathComponent("archive")
+        try fm.createDirectory(at: smol.appendingPathComponent("a45ecb7e9f9267f3"), withIntermediateDirectories: true)
+        try Data("disk".utf8).write(to: smol.appendingPathComponent("a45ecb7e9f9267f3/storage.raw"))
+        let date = Date(timeIntervalSince1970: 0)
+
+        let first = try MismatchedVM.archive(dataURL: smol, archivesURL: archives, now: date)
+        #expect(!fm.fileExists(atPath: smol.path))
+        #expect(first.lastPathComponent == "smol")
+        #expect(try Data(contentsOf: first.appendingPathComponent("a45ecb7e9f9267f3/storage.raw")) == Data("disk".utf8))
+
+        try fm.createDirectory(at: smol, withIntermediateDirectories: true)
+        let second = try MismatchedVM.archive(dataURL: smol, archivesURL: archives, now: date)
+        #expect(second.deletingLastPathComponent().lastPathComponent == first.deletingLastPathComponent().lastPathComponent + "-2")
+        #expect(throws: (any Error).self) { try MismatchedVM.archive(dataURL: smol, archivesURL: archives, now: date) }
+        #expect(try fm.contentsOfDirectory(atPath: archives.path).count == 2)
+    }
+
+    @Test func replacingMismatchedVMDeletesOnlyTheStateFolder() throws {
+        let directory = workspaceDirectory()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: directory) }
+        let smol = directory.appendingPathComponent("smol")
+        try fm.createDirectory(at: smol.appendingPathComponent("server"), withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: directory.appendingPathComponent("settings.json"))
+
+        try MismatchedVM.remove(dataURL: smol)
+        #expect(try fm.contentsOfDirectory(atPath: directory.path) == ["settings.json"])
+    }
+
     private var macosURL: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

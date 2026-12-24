@@ -2,11 +2,13 @@
 
 set -euo pipefail
 
-TEST_SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TEST_BUILD_DIR="$(cd "$TEST_SCRIPT_DIR/../.." && pwd)/.build"
-mkdir -p "$TEST_BUILD_DIR"
-TEST_ROOT="$(mktemp -d "$TEST_BUILD_DIR/install-target-tests.XXXXXX")"
-trap 'rm -rf -- "$TEST_ROOT"' EXIT
+TEST_SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=test-paths.sh
+source "$TEST_SCRIPT_DIR/test-paths.sh"
+readonly TEST_NAME="install-targets"
+TEST_ROOT="$(make_safe_test_dir "$MACOS_DIR" "$TEST_NAME")"
+readonly TEST_ROOT
+trap 'remove_safe_test_dir "$MACOS_DIR" "$TEST_NAME" "$TEST_ROOT"' EXIT
 
 assert_equal() {
     [[ "$1" == "$2" ]] || {

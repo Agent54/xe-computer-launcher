@@ -1,15 +1,15 @@
 import Foundation
 
-/// Observe the image-owned router through the exposed socket. Its process and
+/// Observe the image-owned relay through the exposed socket. Its process and
 /// executable files belong to the VM image, not to a host deployment directory.
-actor GuestRouter {
-    static let shared = GuestRouter()
+actor GuestRelay {
+    static let shared = GuestRelay()
     private var nextCheck = Date.distantPast
     private var unavailable = false
 
     func reconcile() async throws {
         guard Date() >= nextCheck else {
-            if unavailable { throw GuestRouterError.unavailable }
+            if unavailable { throw GuestRelayError.unavailable }
             return
         }
         guard await UnixSocketHTTP.isReady(at: SmolVMSetup.dockerSocketURL) else {
@@ -17,9 +17,9 @@ actor GuestRouter {
             return
         }
         nextCheck = Date().addingTimeInterval(1)
-        guard await UnixSocketHTTP.isReady(at: SmolVMSetup.routerSocketURL, path: "/__xe_router_health") else {
+        guard await UnixSocketHTTP.isReady(at: SmolVMSetup.relaySocketURL, path: "/health") else {
             unavailable = true
-            throw GuestRouterError.unavailable
+            throw GuestRelayError.unavailable
         }
         unavailable = false
         nextCheck = Date().addingTimeInterval(15)
@@ -31,9 +31,9 @@ actor GuestRouter {
     }
 }
 
-enum GuestRouterError: LocalizedError {
+enum GuestRelayError: LocalizedError {
     case unavailable
     var errorDescription: String? {
-        "The VM's application router is not ready. Check the runtime log for its startup error."
+        "The VM's application relay is not ready. Check the runtime log for its startup error."
     }
 }

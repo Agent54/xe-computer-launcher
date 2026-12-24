@@ -2,16 +2,16 @@
 # Derive the app image from SmolVM's generic Compose artifact, entirely offline.
 set -euo pipefail
 macos_dir="$(cd "$(dirname "$0")/../.." && pwd -P)"
-runtime="$(cd "${1:?usage: build-launcher-image.sh STAGED_RUNTIME ROUTER}" && pwd -P)"
-router="$(cd "${2:?Missing staged router}" && pwd -P)"
+runtime="$(cd "${1:?usage: build-launcher-image.sh STAGED_RUNTIME RELAY}" && pwd -P)"
+relay="$(cd "${2:?Missing staged relay}" && pwd -P)"
 recipe="$macos_dir/Build/vm"
 guest_runtime="$macos_dir/Runtime/vm"
 base="$runtime/docker-compose.smolmachine"
 deno run --no-config --allow-read "$macos_dir/Build/mac/verify-vm-artifact.ts" "$base" "$runtime/Builder.lock" "$macos_dir/ContainerTools.lock"
-(cd "$router" && shasum -a 256 --check checksums.txt)
+(cd "$relay" && shasum -a 256 --check checksums.txt)
 revision="$(
     {
-        cat "$runtime/Builder.lock" "$router/checksums.txt"
+        cat "$runtime/Builder.lock" "$relay/checksums.txt"
         cd "$macos_dir"
         shasum -a 256 Build/vm/*.sh Build/vm/launcher.smolfile Runtime/vm/*.sh Runtime/vm/daemon.json
     } | shasum -a 256 | awk '{print $1}'
@@ -41,7 +41,7 @@ if [[ ! -f "$artifact" || ! -f "$metadata" ]]; then
     trap cleanup EXIT
     "$smolvm" machine create --name "$machine" --from "$base" \
         --volume "$recipe:/opt/image-recipe:ro" --volume "$guest_runtime:/opt/image-runtime:ro" \
-        --volume "$router:/opt/image-router:ro" \
+        --volume "$relay:/opt/image-relay:ro" \
         -- /bin/sh -c 'sleep 2147483647'
     created=1
     "$smolvm" machine start --name "$machine"
@@ -60,4 +60,4 @@ fi
 deno run --no-config --allow-read "$macos_dir/Build/mac/verify-vm-artifact.ts" "$artifact" "$metadata" "$macos_dir/ContainerTools.lock" xe-launcher-1
 cp "$artifact" "$runtime/docker-compose.smolmachine"
 cp "$metadata" "$runtime/Builder.lock"
-echo "Staged launcher VM image $key (router and fixed Docker configuration embedded)"
+echo "Staged launcher VM image $key (relay and fixed Docker configuration embedded)"

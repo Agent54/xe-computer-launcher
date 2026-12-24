@@ -1,23 +1,23 @@
 #!/bin/sh
 set -eu
-# The image owns one router and one Docker daemon. Start them concurrently so
+# The image owns one relay and one Docker daemon. Start them concurrently so
 # routing adds no wait to Docker startup. Neither path starts the builder.
 docker_pid=
-router_pid=
+relay_pid=
 stop() {
     trap '' TERM INT
-    for pid in "$router_pid" "$docker_pid"; do
+    for pid in "$relay_pid" "$docker_pid"; do
         [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || :
     done
-    wait "$router_pid" 2>/dev/null || :
+    wait "$relay_pid" 2>/dev/null || :
     wait "$docker_pid" 2>/dev/null || :
 }
 trap 'stop; exit 0' TERM INT
 mkdir -p /storage/workspaces
 chown 1000:1000 /storage/workspaces
 chmod 0775 /storage/workspaces
-/opt/xe/guest-worker/start-router.sh &
-router_pid=$!
+/opt/xe/guest-relay/start-relay.sh &
+relay_pid=$!
 /usr/local/bin/dockerd-entrypoint.sh "$@" &
 docker_pid=$!
 status=0

@@ -26,7 +26,7 @@ const resources = join(bundle, "Contents/Resources/SmolRuntime");
 const tools = join(bundle, "Contents/Resources/ContainerTools");
 const plugin = join(tools, "cli-plugins/docker-buildx");
 const socketPath = join(short, "docker.sock");
-const routerSocket = join(short, "workerd.sock");
+const relaySocket = join(short, "compose-relay.sock");
 const stacks = join(root, "stacks");
 await Deno.mkdir(stacks);
 await Deno.writeTextFile(join(stacks, "index.html"), "host-file-before-restart");
@@ -65,17 +65,40 @@ async function request(method: string, path: string, body?: Buffer | Iterable<Bu
   return data;
 }
 const json = async (path: string) => JSON.parse((await request("GET", path)).toString());
-// Workerd requires origin-form HTTP requests. Curl's Unix transport sends that
-// form, matching the launcher; Deno's proxy transport sends absolute-form URLs.
-const routerRequest = (path: string, headers: Record<string, string> = {}, origin = "http://localhost") =>
-  run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "120", "--unix-socket", routerSocket,
-    ...Object.entries(headers).flatMap(([key, value]) => ["--header", `${key}: ${value}`]), `${origin}${path}`]);
+const relayHealth = () =>
+  run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "120", "--unix-socket", relaySocket,
+    "http://localhost/health"]);
+async function relayGet(address: string, port: number, path: string): Promise<string> {
+  const conn = await Deno.connect({ transport: "unix", path: relaySocket });
+  const encoder = new TextEncoder();
+  try {
+    await conn.write(encoder.encode(`CONNECT ${address}:${port} HTTP/1.1\r\nHost: ${address}:${port}\r\n\r\n`));
+    const chunk = new Uint8Array(4096);
+    const read = await conn.read(chunk);
+    assert(read && decoder.decode(chunk.subarray(0, read)).startsWith("HTTP/1.1 200 "), "Expected 200 Connection Established");
+    await conn.write(encoder.encode(`GET ${path} HTTP/1.1\r\nHost: probe.localhost\r\nConnection: close\r\n\r\n`));
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const buf = new Uint8Array(4096);
+      const n = await conn.read(buf);
+      if (n === null) break;
+      chunks.push(buf.subarray(0, n));
+    }
+    const raw = Buffer.concat(chunks).toString();
+    const sep = raw.indexOf("\r\n\r\n");
+    assert(sep >= 0, `Malformed HTTP response: ${raw}`);
+    assert(raw.slice(0, sep).startsWith("HTTP/1.0 200 ") || raw.slice(0, sep).startsWith("HTTP/1.1 200 "), raw.slice(0, sep));
+    return raw.slice(sep + 4);
+  } finally {
+    try { conn.close(); } catch { /* closed */ }
+  }
+}
 async function ready() {
   let lastError: unknown;
   for (let attempt = 0; attempt < 90; attempt++) {
     try {
       if ((await request("GET", "/_ping")).toString() === "OK") {
-        if (!options.baseline) assert.equal(await routerRequest("/__xe_router_health"), "ready");
+        if (!options.baseline) assert.equal(await relayHealth(), "ready");
         return;
       }
     } catch (error) {
@@ -145,7 +168,7 @@ try {
     "--net-backend", "virtio-net", "--mem", "6144", "--cpus", "4", "--storage", "20",
     "--expose-socket", `/var/run/docker.sock:${socketPath}`];
   if (!options.baseline) {
-    args.push("--volume", `${stacks}:/stacks:rw`, "--expose-socket", `/run/xe-router/workerd.sock:${routerSocket}`);
+    args.push("--volume", `${stacks}:/stacks:rw`, "--expose-socket", `/run/xe/compose-relay.sock:${relaySocket}`);
     const metadata = await Deno.readTextFile(options.artifact ? `${options.artifact}.builder.lock` : join(resources, "Builder.lock"));
     assert(metadata.includes("XE_RUNTIME_FORMAT=xe-launcher-1\n"), "Expected the launcher-derived image");
     if (!options.artifact) await assert.rejects(() => Deno.stat(join(bundle, "Contents/Resources/GuestWorker")), Deno.errors.NotFound);
@@ -168,12 +191,12 @@ try {
     assert.equal(Object.fromEntries(info.DriverStatus)["driver-type"], "io.containerd.snapshotter.v1");
     await checkStorage();
     assert.equal(info.LoggingDriver, "local");
-    await guest("sh", "-ec", 'test -x /opt/xe/guest-worker/workerd; ' +
-      'if grep -Eq " /(etc/docker|opt/xe/guest-worker|opt/image-router|opt/image-recipe|opt/image-runtime) " /proc/self/mountinfo; then exit 1; fi; ' +
+    await guest("sh", "-ec", 'test -x /opt/xe/guest-relay/compose-relay; ' +
+      'if grep -Eq " /(etc/docker|opt/xe/guest-relay|opt/image-relay|opt/image-recipe|opt/image-runtime) " /proc/self/mountinfo; then exit 1; fi; ' +
       'test "$(cat /stacks/index.html)" = host-file-before-restart; ' +
       'if echo "$PATH" | grep -q /etc/docker/startup; then exit 1; fi; ' +
       'if grep -q "find /run /var/run" /usr/local/bin/dockerd-entrypoint.sh; then exit 1; fi');
-    console.log("PASS image-owned router and configuration; host stacks mount and both exposed sockets work");
+    console.log("PASS image-owned relay and configuration; host stacks mount and both exposed sockets work");
     console.log("PASS containerd image store uses the persistent ext4 disk");
   }
   for (let index = 0; index < 12; index++) await checkUpload(index);
@@ -193,14 +216,13 @@ try {
     assert.deepEqual(await json("/v1.51/images/json"), []);
     console.log("PASS idle VM, plugin discovery and maintenance do not import or start BuildKit");
     // Serve a real host-mounted file through Docker's container network and the
-    // exposed router socket. All binaries come from the guest; no registry pull.
+    // exposed relay socket. All binaries come from the guest; no registry pull.
     const routeContext = join(root, "route-context");
     await Deno.mkdir(routeContext);
     for (const [source, name] of [["/bin/busybox", "busybox"], ["/lib/ld-musl-aarch64.so.1", "ld-musl-aarch64.so.1"]]) {
       await machine("cp", `xe-builder-test:${source}`, join(routeContext, name));
     }
-    await Deno.copyFile(resolve(import.meta.dirname!, "../Fixtures/route-probe.capnp"), join(routeContext, "server.capnp"));
-    await Deno.writeTextFile(join(routeContext, "Dockerfile"), 'FROM scratch\nCOPY --chmod=755 busybox /bin/busybox\nCOPY --chmod=755 ld-musl-aarch64.so.1 /lib/ld-musl-aarch64.so.1\nCOPY server.capnp /server.capnp\nENTRYPOINT ["/runtime/lib/ld-linux-aarch64.so.1", "--library-path", "/runtime/lib", "/runtime/workerd", "serve", "/server.capnp"]\n');
+    await Deno.writeTextFile(join(routeContext, "Dockerfile"), 'FROM scratch\nCOPY --chmod=755 busybox /bin/busybox\nCOPY --chmod=755 ld-musl-aarch64.so.1 /lib/ld-musl-aarch64.so.1\nENTRYPOINT ["/bin/busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]\n');
     // A successful offline build alone is insufficient: Buildx can try a pull,
     // fail, then use the local image. Reject AND count outbound attempts so that
     // regression cannot pass simply because the network failure was quick.
@@ -209,7 +231,7 @@ try {
       'iptables -I OUTPUT 1 ! -o lo -m conntrack --ctstate NEW -j XE_BUILD_OFFLINE; ' +
       'iptables -I FORWARD 1 -m conntrack --ctstate NEW -j XE_BUILD_OFFLINE');
     try {
-      const firstBuild = await run([plugin, "build", "--builder", "xe", "--progress", "plain", "--load", "--tag", "xe-router-probe", routeContext], clientEnv);
+      const firstBuild = await run([plugin, "build", "--builder", "xe", "--progress", "plain", "--load", "--tag", "xe-relay-probe", routeContext], clientEnv);
       const attempts = await guest("sh", "-ec", "iptables -nvxL XE_BUILD_OFFLINE | awk '$3 == \"REJECT\" { print $1 }'");
       assert.equal(attempts.trim(), "0", "First build attempted outbound traffic despite bundled BuildKit");
       assert.doesNotMatch(firstBuild, /pulling image|using local image/, "Buildx must not attempt a pull and fall back to the loaded image");
@@ -220,25 +242,29 @@ try {
         'iptables -F XE_BUILD_OFFLINE; iptables -X XE_BUILD_OFFLINE');
     }
     const routeContainer = JSON.parse((await request("POST", "/v1.51/containers/create", Buffer.from(JSON.stringify({
-      Image: "xe-router-probe", ExposedPorts: { "8080/tcp": {} },
+      Image: "xe-relay-probe", ExposedPorts: { "8080/tcp": {} },
       Healthcheck: { Test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/index.html"], Interval: 1_000_000_000, Timeout: 1_000_000_000, Retries: 5 },
       Labels: { "com.docker.compose.project": "route-probe", "com.docker.compose.service": "probe" },
-      HostConfig: { Binds: ["/stacks:/www:ro", "/opt/xe/guest-worker:/runtime:ro"], PortBindings: { "8080/tcp": [{ HostPort: "18080" }] } },
+      HostConfig: { Binds: ["/stacks:/www:ro"], PortBindings: { "8080/tcp": [{ HostPort: "18080" }] } },
     })), { "Content-Type": "application/json" })).toString()).Id;
     const checkRoute = async (expected: string) => {
       await request("POST", `/v1.51/containers/${routeContainer}/start`);
       let healthy = false;
+      let containerIP = "";
       for (let attempt = 0; attempt < 60; attempt++) {
         const container = await json(`/v1.51/containers/${routeContainer}/json`);
-        if (container.State.Health?.Status === "healthy") { healthy = true; break; }
+        if (container.State.Health?.Status === "healthy") {
+          healthy = true;
+          containerIP = Object.values(container.NetworkSettings?.Networks ?? {}).map((n: any) => n.IPAddress).find(Boolean) ?? "";
+          break;
+        }
         if (!container.State.Running || container.State.Health?.Status === "unhealthy") break;
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
       assert(healthy, await guest("docker", "logs", routeContainer));
-      assert.equal(await routerRequest("/index.html", {
-        "x-xe-container-id": routeContainer, "x-xe-target-port": "8080", "x-xe-published-port": "18080",
-      }, "http://probe.localhost"), expected);
-      console.log("PASS host → router socket → container → host-mounted file");
+      assert(containerIP, "Container IP address missing");
+      assert.equal(await relayGet(containerIP, 8080, "/index.html"), expected);
+      console.log("PASS host → relay socket → container → host-mounted file");
     };
     await checkRoute("host-file-before-restart");
     const context = join(root, "context");
@@ -293,19 +319,19 @@ try {
     assert((await guest("/usr/local/bin/docker", "exec", "buildx_buildkit_xe0", "buildkitd", "--version")).includes(`v${values.BUILDKIT_VERSION} `));
     assert((await run(compose, { ...clientEnv, DOCKER_BUILDKIT: "0" }, false)).includes("BuildKit is required by --no-classic-builder"));
     console.log("PASS Compose rejects the classic builder");
-    await guest("pkill", "-TERM", "-f", "^/opt/xe/guest-worker/lib/ld-linux-aarch64.so.1 ");
+    await guest("pkill", "-TERM", "-f", "^/opt/xe/guest-relay/compose-relay ");
     let exited = false;
     for (let attempt = 0; attempt < 60; attempt++) {
       const status = JSON.parse(await machine("status", "--name", "xe-builder-test", "--json"));
       if (status.workload?.state === "exited") { exited = true; break; }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    assert(exited, "Router failure must stop the workload for the host supervisor to observe");
+    assert(exited, "Relay failure must stop the workload for the host supervisor to observe");
     await machine("stop", "--name", "xe-builder-test");
     await machine("start", "--name", "xe-builder-test");
     await ready();
     assert.equal((await json("/v1.51/containers/buildx_buildkit_xe0/json")).State.Running, false);
-    console.log("PASS router failure exits the workload; VM restart restores routing without host deployment");
+    console.log("PASS relay failure exits the workload; VM restart restores routing without host deployment");
   }
   console.log("PASS: no retries or corrupted uploads");
   passed = true;

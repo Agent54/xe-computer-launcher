@@ -5,7 +5,6 @@ enum WorkerdPaths {
     static var executableURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/workerd") }
     static var configURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Worker/config.capnp") }
     static var portHelperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/port-helper") }
-    static var assetsURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/compose-ui") }
     static var devtoolsURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Worker/devtools") }
     static var stateURL: URL { ExternalState.appDataURL.appendingPathComponent("workerd", isDirectory: true) }
     static let uiURL = URL(string: "http://127.0.0.1:8094/")!
@@ -115,17 +114,15 @@ enum WorkerdError: LocalizedError {
     }
 }
 
-/// Owns the Workerd process, including its public router and private HTTPS
-/// socket. No Docker connection is required to serve the Compose UI.
+/// Owns the Workerd process, including its public HTTP/HTTPS router. No Docker
+/// connection is required to serve the Compose UI.
 @MainActor
 final class WorkerdServer {
     private let executableURL: URL
     private let configURL: URL
     private let portHelperURL: URL
-    private let assetsURL: URL
     private let devtoolsURL: URL
     private let stateURL: URL
-    private let socketDirectoryURL: URL
     private let runtimeStatusURL: URL
     private let maintenanceSocketURL: URL
     private let dockerSocketURL: URL
@@ -140,7 +137,6 @@ final class WorkerdServer {
     private var stopTask: Task<Void, Never>?
     private var stopping = false
     private var lockDescriptor: Int32 = -1
-    private var startupSocketURL: URL?
     private(set) var servingStandardPorts = false
 
     var isRunning: Bool { process?.isRunning == true }
@@ -149,7 +145,7 @@ final class WorkerdServer {
     var uiURL: URL { URL(string: "http://127.0.0.1:\(managementPort)/")! }
     init(executableURL: URL = WorkerdPaths.executableURL, configURL: URL = WorkerdPaths.configURL,
          portHelperURL: URL = WorkerdPaths.portHelperURL,
-         assetsURL: URL = WorkerdPaths.assetsURL, stateURL: URL = WorkerdPaths.stateURL,
+         stateURL: URL = WorkerdPaths.stateURL,
          devtoolsURL: URL = WorkerdPaths.devtoolsURL,
          runtimeStatusURL: URL = ContainerRuntimeStatusStore.directoryURL,
          maintenanceSocketURL: URL = ContainerMaintenanceServer.socketURL,
@@ -163,11 +159,8 @@ final class WorkerdServer {
         self.executableURL = executableURL
         self.configURL = configURL
         self.portHelperURL = portHelperURL
-        self.assetsURL = assetsURL
         self.devtoolsURL = devtoolsURL
         self.stateURL = stateURL
-        self.socketDirectoryURL = stateURL == WorkerdPaths.stateURL
-            ? RuntimeSocketPaths.shared.workerdDirectoryURL : stateURL
         self.runtimeStatusURL = runtimeStatusURL
         self.maintenanceSocketURL = maintenanceSocketURL
         self.dockerSocketURL = dockerSocketURL
@@ -180,16 +173,14 @@ final class WorkerdServer {
         self.log = log
     }
 
-    func start(composeSocketURL: URL, routerSocketURL: URL) async throws {
+    func start(composeSocketURL: URL, composeGatewaySocketURL: URL) async throws {
         try Task.checkCancellation()
         if let stopTask { await stopTask.value; self.stopTask = nil }
         if isRunning { return }
         if process != nil { await stop() }
         if let stopTask { await stopTask.value; self.stopTask = nil }
         stopping = false
-        try RuntimeSocketPaths.validateWorkerdPaths(directoryURL: socketDirectoryURL)
-        for url in [executableURL, configURL, assetsURL.appendingPathComponent("index.html"),
-                    devtoolsURL.appendingPathComponent("inspector.html")] {
+        for url in [executableURL, configURL, devtoolsURL.appendingPathComponent("inspector.html")] {
             guard FileManager.default.fileExists(atPath: url.path) else { throw WorkerdError.missingResource(url.path) }
         }
         let privilegedSockets: PrivilegedPortSockets?
@@ -233,16 +224,6 @@ final class WorkerdServer {
         if prepared.createdCertificate {
             log("Local Compose UI certificate authority created at \(prepared.certificateURL.path).")
         }
-        let uiSocketURL = socketDirectoryURL.appendingPathComponent("u-\(UUID().uuidString.prefix(8)).sock")
-        let startupSocketURL = socketDirectoryURL.appendingPathComponent("s-\(UUID().uuidString.prefix(8)).sock")
-        self.startupSocketURL = startupSocketURL
-        let startupStateURL = stateURL.appendingPathComponent("startup", isDirectory: true)
-        try FileManager.default.createDirectory(at: startupStateURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // Workerd owns validation and service-start policy. Publish the configured
-        // list as data; an absent setting explicitly supplies an empty list.
-        let startupServices = ExternalState.shared.settings.rawData?["compose_startup_services"] ?? []
-        let startupData = try JSONSerialization.data(withJSONObject: startupServices, options: [.fragmentsAllowed])
-        try startupData.write(to: runtimeStatusURL.appendingPathComponent("startup-services.json"), options: .atomic)
         let appPorts = try JSONSerialization.data(withJSONObject: [
             "http": Int(routingPort), "https": Int(tlsPort),
             "publicHttpReady": true,
@@ -258,21 +239,16 @@ final class WorkerdServer {
         // and the helper's caller check do not authenticate individual clients.
         var workerArguments = ["serve", "--experimental", prepared.directoryURL.appendingPathComponent("config.capnp").path,
             "--socket-addr", "management=127.0.0.1:\(managementPort)",
-            "--socket-addr", "ui-https=unix:\(uiSocketURL.path)",
-            "--socket-addr", "startup=unix:\(startupSocketURL.path)",
-            "--directory-path", "assets=\(assetsURL.path)",
             "--directory-path", "devtools-frontend=\(devtoolsURL.path)",
             "--directory-path", "status=\(runtimeStatusURL.path)",
-            "--directory-path", "startup-state=\(startupStateURL.path)",
             "--external-addr", "compose=unix:\(composeSocketURL.path)",
+            "--external-addr", "compose-gateway=unix:\(composeGatewaySocketURL.path)",
             "--external-addr", "docker=unix:\(dockerSocketURL.path)",
             "--external-addr", "maintenance=unix:\(maintenanceSocketURL.path)",
-            "--external-addr", "router=unix:\(routerSocketURL.path)",
             "--external-addr", "cdp=unix:\(cdpSocketURL.path)",
             // Only the Compose UI admin route reaches this; the socket exists while
             // the Xe Connect preview runs, otherwise the route answers 503.
-            "--external-addr", "xe-connect=unix:\(xeConnectSocketURL.path)",
-            "--external-addr", "ui-tls=unix:\(uiSocketURL.path)"]
+            "--external-addr", "xe-connect=unix:\(xeConnectSocketURL.path)"]
         if privilegedSockets != nil {
             workerArguments += ["--socket-fd", "ingest=3", "--socket-fd", "tls=4"]
         } else {
@@ -318,7 +294,7 @@ final class WorkerdServer {
             while ContinuousClock.now < deadline {
                 try Task.checkCancellation()
                 guard child.isRunning else { throw WorkerdError.exited(child.terminationStatus) }
-                var request = URLRequest(url: uiURL, timeoutInterval: 1)
+                var request = URLRequest(url: uiURL.appendingPathComponent("v1.24/runtime-status"), timeoutInterval: 1)
                 request.setValue("127.0.0.1:8094", forHTTPHeaderField: "Host")
                 if let (data, response) = try? await session.data(for: request),
                    (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty {
@@ -339,13 +315,6 @@ final class WorkerdServer {
             await stop()
             throw error
         }
-    }
-
-    /// A short private notification keeps startup independent of browser traffic.
-    /// Workerd reads the published lifecycle snapshot and does all service work.
-    func notifyRuntimeChanged() async {
-        guard isRunning, !stopping, let startupSocketURL else { return }
-        _ = await UnixSocketHTTP.isReady(at: startupSocketURL, path: "/reconcile")
     }
 
     func requestStop() {

@@ -5,6 +5,9 @@ enum ComposeServerPaths {
     static var socketURL: URL {
         RuntimeSocketPaths.shared.composeSocketURL
     }
+    static var gatewaySocketURL: URL {
+        RuntimeSocketPaths.shared.composeGatewaySocketURL
+    }
     static var executableURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/docker-compose")
     }
@@ -39,6 +42,8 @@ final class ComposeServer {
     private let executableURL: URL
     let stacksURL: URL
     let socketURL: URL
+    let gatewaySocketURL: URL
+    let relaySocketURL: URL
     private let log: @MainActor @Sendable (String) -> Void
     private let probe: @MainActor @Sendable (URL) async -> Bool
     private let prepareBuilder: @MainActor @Sendable (URL) async throws -> [String: String]
@@ -52,6 +57,8 @@ final class ComposeServer {
         executableURL: URL = ComposeServerPaths.executableURL,
         stacksURL: URL = ComposeServerPaths.stacksURL,
         socketURL: URL = ComposeServerPaths.socketURL,
+        gatewaySocketURL: URL = ComposeServerPaths.gatewaySocketURL,
+        relaySocketURL: URL = SmolVMSetup.relaySocketURL,
         probe: @escaping @MainActor @Sendable (URL) async -> Bool = {
             await UnixSocketHTTP.isReady(at: $0, timeout: .seconds(5))
         },
@@ -68,6 +75,8 @@ final class ComposeServer {
         self.executableURL = executableURL
         self.stacksURL = stacksURL.resolvingSymlinksInPath()
         self.socketURL = socketURL
+        self.gatewaySocketURL = gatewaySocketURL
+        self.relaySocketURL = relaySocketURL
         self.probe = probe
         self.prepareBuilder = prepareBuilder
         self.log = log
@@ -102,8 +111,10 @@ final class ComposeServer {
             throw ComposeServerError.executableMissing(executableURL.path)
         }
         // sockaddr_un.sun_path has room for 104 bytes including its terminator.
-        guard socketURL.path.utf8.count < 104 else {
-            throw ComposeServerError.socketPathTooLong(socketURL.path)
+        for candidate in [socketURL, gatewaySocketURL] {
+            guard candidate.path.utf8.count < 104 else {
+                throw ComposeServerError.socketPathTooLong(candidate.path)
+            }
         }
         try FileManager.default.createDirectory(
             at: stacksURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
@@ -119,7 +130,10 @@ final class ComposeServer {
         let child = Process()
         child.executableURL = executableURL
         child.arguments = [
-            "--no-classic-builder", "serve", "--socket", socketURL.path,
+            "--no-classic-builder", "serve",
+            "--socket", socketURL.path,
+            "--gateway-socket", gatewaySocketURL.path,
+            "--relay-socket", relaySocketURL.path,
             "--guest-stacks-path", SmolVMSetup.guestStacksDirectory,
             "--guest-allow-path", SmolVMSetup.guestWorkspacesDirectory,
             stacksURL.path,
