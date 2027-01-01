@@ -222,7 +222,7 @@ try {
     for (const [source, name] of [["/bin/busybox", "busybox"], ["/lib/ld-musl-aarch64.so.1", "ld-musl-aarch64.so.1"]]) {
       await machine("cp", `xe-builder-test:${source}`, join(routeContext, name));
     }
-    await Deno.writeTextFile(join(routeContext, "Dockerfile"), 'FROM scratch\nCOPY --chmod=755 busybox /bin/busybox\nCOPY --chmod=755 ld-musl-aarch64.so.1 /lib/ld-musl-aarch64.so.1\nENTRYPOINT ["/bin/busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]\n');
+    await Deno.copyFile(new URL("./relay-probe.Dockerfile", import.meta.url), join(routeContext, "Dockerfile"));
     // A successful offline build alone is insufficient: Buildx can try a pull,
     // fail, then use the local image. Reject AND count outbound attempts so that
     // regression cannot pass simply because the network failure was quick.
@@ -261,7 +261,7 @@ try {
         if (!container.State.Running || container.State.Health?.Status === "unhealthy") break;
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
-      assert(healthy, await guest("docker", "logs", routeContainer));
+      if (!healthy) assert.fail(await guest("docker", "logs", routeContainer));
       assert(containerIP, "Container IP address missing");
       assert.equal(await relayGet(containerIP, 8080, "/index.html"), expected);
       console.log("PASS host → relay socket → container → host-mounted file");
