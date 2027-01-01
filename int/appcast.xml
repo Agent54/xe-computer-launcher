@@ -5,26 +5,26 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Xe Launcher</title>
         <item>
             <title>0.4.1</title>
-            <pubDate>Fri, 01 Jan 2027 14:06:57 +0700</pubDate>
+            <pubDate>Fri, 01 Jan 2027 20:01:49 +0700</pubDate>
             <link>https://github.com/Agent54/xe-computer-launcher</link>
-            <sparkle:version>225.3</sparkle:version>
-            <sparkle:shortVersionString>0.4.1-int.9.2</sparkle:shortVersionString>
+            <sparkle:version>227.1</sparkle:version>
+            <sparkle:shortVersionString>0.4.1-int.10.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Xe Launcher 0.4.1-int.9.2
+            <description sparkle:format="markdown"><![CDATA[# Xe Launcher 0.4.1-int.10.0
 
 See the GitHub release for the complete notes:
-https://github.com/Agent54/xe-computer-launcher/releases/tag/0.4.1-int.9.2
+https://github.com/Agent54/xe-computer-launcher/releases/tag/0.4.1-int.10.0
 ]]></description>
-            <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.9.2/Xe-Launcher.dmg" length="348326799" type="application/octet-stream" sparkle:edSignature="a+qQwzqHkhRHD9MOBVbge0aEeQNpDAiF0vIAZiaxBmRz0eDfg1XPAc1pqppd73PtkjyFjCiA76m5yqpJUtNzBg=="></enclosure>
+            <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.10.0/Xe-Launcher.dmg" length="348331598" type="application/octet-stream" sparkle:edSignature="B4lHBiYRQrpgMayo7RtXMtkg/cjjZe3DV/YFzPqvDwtqmDbinK1WCXx8B3Eq/R3H1hpEOxPzPJhy7xF0HGXEBw=="></enclosure>
             <sparkle:deltas>
-                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.9.2/Xe-Launcher225.3-220.1.delta" sparkle:deltaFrom="220.1" length="103000682" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="SY1fUZt454itF1pK2MFp4bVGNxWylRLbK/zj8puGGdIitL142iJ8CQ11RUQHaE7/4QK3KVa9VSS5FMIF+Fh7BQ=="></enclosure>
-                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.9.2/Xe-Launcher225.3-217.1.delta" sparkle:deltaFrom="217.1" length="103034682" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Qm3llWnJAbwYL/vWS3UWYR1CNeF8UOqwrOSmNG9OjrJ0Mevw1cCydMq0dpIDLs6waZW9aiV6mibjgJO9nBcZDA=="></enclosure>
-                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.9.2/Xe-Launcher225.3-216.2.delta" sparkle:deltaFrom="216.2" length="106995454" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="V3lUPk0w3WYehzIsGxnvaQcLDVcMZEixQAgO3v3Vwea2vNoWRK/YJJlypBAxh/NoWfwbk7e3+KnfLhXnMZpcDw=="></enclosure>
+                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.10.0/Xe-Launcher227.1-225.3.delta" sparkle:deltaFrom="225.3" length="2675130" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="YVl7vUcvji7hHKHT3LTj8heBg5w87OwP3nXY14K3j9vNi7ieIwPZ3jiPhw1Do/XOILPaNSSF3+Rw+yNe/oaWBw=="></enclosure>
+                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.10.0/Xe-Launcher227.1-220.1.delta" sparkle:deltaFrom="220.1" length="102997730" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="dD4oHbhaO8CidQ4s03BS9sR7h/8LwgbwoqZVifNLuP2DqLJxISap5oPghA/eZ1APO8z6NCeoZrOQyFu0d/MMDw=="></enclosure>
+                <enclosure url="https://github.com/Agent54/xe-computer-launcher/releases/download/0.4.1-int.10.0/Xe-Launcher227.1-217.1.delta" sparkle:deltaFrom="217.1" length="103050050" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="TRQzSH/ueWklGE5majp9cyGybGHwl0r/h3svf1MDG/izxTjDcuH/iSU/8jj6zbAML1nRrvXLA6E6KjkPjxVABg=="></enclosure>
             </sparkle:deltas>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 6ZL3QmLE4M5Fo3D+utPdrxhk86Oq2UGsICy7kXJOaCL6QVVUDrCjZvJuM91kKhAgAEBfOQgHPcIWXRLRQO6JDA==
-length: 2851
+edSignature: HvcG24uJr9T7ZjTPjFq6giPVtvN3uJVfegQxHnHMV2aIQDS8JeVZOdrnvgdBPIgKpPmtEjD+79EBCkuQTPy+CQ==
+length: 2856
 -->
