@@ -9,7 +9,7 @@ while true; do
     {
         printf 'HTTP/1.0 200 OK\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$(/bin/busybox wc -c < /www/index.html)"
         /bin/busybox cat /www/index.html
-    } | /bin/busybox nc -l -p 8080
+    } | /bin/busybox nc -l -p 8080 || true
 done
 EOF
 ENTRYPOINT ["/bin/busybox", "sh", "-e", "/serve.sh"]

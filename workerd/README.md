@@ -16,9 +16,9 @@ a stateless Go `CONNECT` relay (`compose-relay`).
   unavailable.
 - **Application traffic** (`*.localhost`, `*.app.localhost`) is forwarded by
   Workerd to `compose serve`'s dedicated gateway socket
-  (`compose-gateway.sock`), which resolves routes, starts stopped/uncreated
-  services on demand, serves starting/error pages, and reverse-proxies HTTP and
-  WebSockets.
+  (`compose-gateway.sock`), which resolves routes, wakes stopped containers on
+  demand (without creating uncreated services), serves starting/error pages,
+  and reverse-proxies HTTP and WebSockets.
 - **Guest relay (`compose-relay`)** runs inside the VM image on
   `/run/xe/compose-relay.sock` (exposed to macOS by SmolVM). It answers
   `GET /health` and tunnels `CONNECT <ip>:<port>` bytes straight to
@@ -52,9 +52,10 @@ listener port when it is not 80 or 443. Port names must be hostname labels;
 numeric selectors always mean published port numbers.
 
 Default and named routes remain stable with Docker-assigned host ports; numeric
-routes can change after recreation. Opening an app starts its container (or
-creates and starts replica 1 if uncreated) on demand without starting
-dependencies or other replicas.
+routes can change after recreation. Opening an app starts its existing stopped
+container on demand without starting dependencies or other replicas. Uncreated
+services require `up`, `watch`, or **Start** in the Web UI. The CLI `start`
+command only starts existing containers.
 
 ### TLS ownership
 

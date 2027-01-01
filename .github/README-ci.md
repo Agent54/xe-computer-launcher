@@ -1,0 +1,3 @@
+- mac studio 36 is in bangkok and needs mac 26.7
+- gh action runner is in gh action user account and started manually after restart from the gh action runner 2 directory
+- the setup ONLY works if the gh action runner user logs in as first user account natively after start not via screenshare, so auto login user option needs to have it selected

@@ -69,13 +69,36 @@ const relayHealth = () =>
   run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "120", "--unix-socket", relaySocket,
     "http://localhost/health"]);
 async function relayGet(address: string, port: number, path: string): Promise<string> {
+  // BusyBox nc accepts one client at a time. The health check can finish
+  // between our container inspection and CONNECT, while nc is rebinding.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await relayGetOnce(address, port, path);
+    } catch (error) {
+      if (attempt >= 4 || !(error instanceof Deno.errors.ConnectionRefused ||
+        error instanceof Deno.errors.ConnectionReset || error instanceof Deno.errors.BrokenPipe)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+async function relayGetOnce(address: string, port: number, path: string): Promise<string> {
   const conn = await Deno.connect({ transport: "unix", path: relaySocket });
   const encoder = new TextEncoder();
   try {
     await conn.write(encoder.encode(`CONNECT ${address}:${port} HTTP/1.1\r\nHost: ${address}:${port}\r\n\r\n`));
     const chunk = new Uint8Array(4096);
-    const read = await conn.read(chunk);
-    assert(read && decoder.decode(chunk.subarray(0, read)).startsWith("HTTP/1.1 200 "), "Expected 200 Connection Established");
+    let reply = "";
+    while (!reply.includes("\r\n\r\n")) {
+      const read = await conn.read(chunk);
+      if (read === null) throw new Deno.errors.ConnectionReset("Relay closed during CONNECT");
+      reply += decoder.decode(chunk.subarray(0, read));
+    }
+    const end = reply.indexOf("\r\n\r\n");
+    const headers = reply.slice(0, end);
+    if (/^X-Relay-Error:\s*connection_refused\s*$/im.test(headers)) {
+      throw new Deno.errors.ConnectionRefused(headers);
+    }
+    assert(headers.startsWith("HTTP/1.1 200 "), headers);
     await conn.write(encoder.encode(`GET ${path} HTTP/1.1\r\nHost: probe.localhost\r\nConnection: close\r\n\r\n`));
     const chunks: Uint8Array[] = [];
     while (true) {
@@ -84,7 +107,9 @@ async function relayGet(address: string, port: number, path: string): Promise<st
       if (n === null) break;
       chunks.push(buf.subarray(0, n));
     }
-    const raw = Buffer.concat(chunks).toString();
+    // nc may already have written part of the response alongside CONNECT.
+    const raw = reply.slice(end + 4) + Buffer.concat(chunks).toString();
+    if (!raw) throw new Deno.errors.ConnectionReset("Probe closed without an HTTP response");
     const sep = raw.indexOf("\r\n\r\n");
     assert(sep >= 0, `Malformed HTTP response: ${raw}`);
     assert(raw.slice(0, sep).startsWith("HTTP/1.0 200 ") || raw.slice(0, sep).startsWith("HTTP/1.1 200 "), raw.slice(0, sep));
