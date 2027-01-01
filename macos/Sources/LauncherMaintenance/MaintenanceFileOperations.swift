@@ -6,7 +6,7 @@ package extension ApplicationMaintenance {
         try archiveData(in: AnchoredDirectory(dataURL), now: now, beforeMove: beforeMove)
     }
 
-    static func archiveData(in data: AnchoredDirectory, now: Date = Date(), beforeMove: (String) throws -> Void = { _ in }) throws -> URL {
+    static func createArchive(in data: AnchoredDirectory, now: Date = Date()) throws -> (root: AnchoredDirectory, directory: AnchoredDirectory) {
         try data.requirePrivateOwner()
         try data.validate()
         let archives = try AnchoredDirectory(childOf: data, name: "archive", create: true)
@@ -22,7 +22,11 @@ package extension ApplicationMaintenance {
             suffix += 1
             name = "\(timestamp)-\(suffix)"
         }
-        let destination = try AnchoredDirectory(childOf: archives, name: name)
+        return (archives, try AnchoredDirectory(childOf: archives, name: name))
+    }
+
+    static func archiveData(in data: AnchoredDirectory, now: Date = Date(), beforeMove: (String) throws -> Void = { _ in }) throws -> URL {
+        let (archives, destination) = try createArchive(in: data, now: now)
         var moved: [String] = []
         do {
             for name in try data.names() where name != "archive" {

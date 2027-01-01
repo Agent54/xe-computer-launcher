@@ -79,8 +79,12 @@ selector. Environments choose the released IWA or a development URL and share
 browser data when they use the same engine. Helium uses `profiles/default`;
 other engine variants use their own profile folders. Hold Option for New
 Environment, Override URL, browser variants and the existing advanced controls.
-Older environment-specific profile folders are retained without automatic
-migration into the shared browser profile.
+If Xe Launcher finds older environment-specific browser profiles at startup,
+**Not Now** leaves them in place. **Archive Old Profiles** moves the listed
+folders to `archive/<timestamp>/profiles/` and saves their original browser
+paths and matching app shims in `archive/<timestamp>/README.txt`. The shims
+stay in place and still point to the old paths. Archiving does not merge
+browser data into shared profiles. There is no automatic restore.
 
 Hold Option when opening the tray menu for **Restart Xe** and **Uninstall…**.
 Both require verified shutdown of every component. Uninstall retains earlier

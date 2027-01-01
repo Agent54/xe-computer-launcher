@@ -209,14 +209,20 @@ final class ExternalState: @unchecked Sendable {
         installedChromes = scanChromeAvailability(scanAll: scanAll)
     }
 
+    // These profiles remain reserved even if an engine is temporarily uninstalled.
+    static let systemBrowsers = [
+        (name: "Google Chrome Beta", variant: "beta", id: "com.google.Chrome.beta"),
+        (name: "Google Chrome", variant: "stable", id: "com.google.Chrome"),
+        (name: "Google Chrome Canary", variant: "canary", id: "com.google.Chrome.canary")
+    ]
+
     /// Discovery may launch browser executables. Call off the UI thread and
     /// return a value without replacing the runtime's configured-browser cache.
     func scanChromeAvailability(scanAll: Bool = false) -> [InstalledChrome] {
-        var allChromePaths: [(String, String, String, String)] = [
-            ("Google Chrome Beta", "/Applications/Google Chrome Beta.app", "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta", "beta"),
-            ("Google Chrome", "/Applications/Google Chrome.app", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "stable"),
-            ("Google Chrome Canary", "/Applications/Google Chrome Canary.app", "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary", "canary")
-        ]
+        var allChromePaths = Self.systemBrowsers.map { browser in
+            let app = "/Applications/\(browser.name).app"
+            return (browser.name, app, "\(app)/Contents/MacOS/\(browser.name)", browser.variant)
+        }
         if let heliumApp = Self.resolveHelperApp(name: "Helium.app") {
             let heliumExec = heliumApp.appendingPathComponent("Contents/MacOS/Helium")
             allChromePaths.insert(("Helium", heliumApp.path, heliumExec.path, "helium"), at: 0)

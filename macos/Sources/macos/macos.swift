@@ -375,6 +375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         // startup owns a Dock icon, according to the user's saved preference.
         let state = ExternalState.shared
         state.updateSettings()
+        offerBrowserProfileArchive(state)
+        guard !isPreparingForTermination else { return }
         configureApplicationIdentity()
         applyDockIconPreference()
         setupMainMenu()
@@ -1870,6 +1872,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 alert.addButton(withTitle: "Close")
                 if alert.runModal() != .alertFirstButtonReturn { return }
             }
+        }
+    }
+
+    private func offerBrowserProfileArchive(_ state: ExternalState) {
+        guard let context = ApplicationMaintenance.context else { return }
+        do {
+            guard let profiles = try BrowserProfileArchive(data: context.data, selectedProfile: state.selectedProfileName()),
+                  profiles.ask(), !isPreparingForTermination else { return }
+            try context.lifecycle.validate()
+            guard try state.findZombieProcessesChecked().isEmpty else {
+                throw MaintenanceFailure("A browser or Xe Computer is still running. The profiles were left in place. Quit it and relaunch Xe Launcher to archive them.")
+            }
+            let applications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+            let archive = try profiles.archive(applications: applications)
+            state.appendLog("launcher", "Archived older browser profiles at \(archive.path)")
+        } catch {
+            state.appendLog("launcher", "Browser profile archive failed: \(error.localizedDescription)")
+            NSAlert(error: error).runModal()
         }
     }
 

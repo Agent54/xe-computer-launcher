@@ -53,7 +53,8 @@ extension ExternalState {
 
         let profileName = selectedProfileName()
         let profileDir = Self.appDataURL.appendingPathComponent("profiles/\(profileName)", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: profileDir.path) {
+        let newProfile = !FileManager.default.fileExists(atPath: profileDir.path)
+        if newProfile {
             if let err = createProfile(name: profileName) { return err }
         }
         if !chromeRunning {
@@ -98,6 +99,16 @@ extension ExternalState {
         // --install-isolated-web-app-from-url is only needed for the initial install (shim not yet present).
         let shimApp = darcShimAppURL()
         let shimExists = FileManager.default.fileExists(atPath: shimApp.path)
+        let shimSearch: BrowserShim.Search?
+        if shimExists {
+            shimSearch = nil
+        } else {
+            guard let browserID = Bundle(path: chrome.appPath)?.bundleIdentifier else {
+                return "Cannot identify the browser at \(chrome.appPath)"
+            }
+            let applications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+            shimSearch = BrowserShim.Search(applications: applications, browserID: browserID, development: isDevProxy)
+        }
 
         if let overrideURL,
            (overrideURL.hasPrefix("http://") || overrideURL.hasPrefix("https://")),
@@ -148,8 +159,8 @@ extension ExternalState {
             }
 
             // Check if app shim needs provisioning (in parallel)
-            if !shimExists {
-                provisionAppShim(profileName: profileName, profileDir: profileDir, shimApp: shimApp, chrome: chrome)
+            if let shimSearch {
+                provisionAppShim(search: shimSearch, profileDir: profileDir, shimApp: shimApp, newProfile: newProfile)
             }
 
             return nil
@@ -197,59 +208,37 @@ extension ExternalState {
     }
 
     /// Provision the app shim in the background.
-    /// Chrome creates the shim at ~/Applications/Chromium Apps.localized/Xe Computer.app
-    /// on first IWA install. We wait for it, move it to our shims dir, restart Chrome
-    /// with a fresh Preferences.json.
-    private func provisionAppShim(profileName: String, profileDir: URL, shimApp: URL, chrome: InstalledChrome) {
+    /// Wait for a signed shim owned by this profile, move it to our shims dir,
+    /// and restart Chrome. Only fresh profiles get the bootstrap preferences.
+    private func provisionAppShim(search: BrowserShim.Search, profileDir: URL, shimApp: URL, newProfile: Bool) {
         setBrowserSetupInProgress(true)
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
             defer { self.setBrowserSetupInProgress(false) }
             let fm = FileManager.default
-            let appsFolder = chrome.variant == "canary" ? "Chrome Canary Apps.localized" : "Chromium Apps.localized"
-            let systemShimPath = NSHomeDirectory() + "/Applications/\(appsFolder)/\(Self.xeComputerShimAppName)"
-            let shimCodeSignature = systemShimPath + "/Contents/_CodeSignature"
-
-            self.appendLog("launcher", "Waiting for app shim at \(systemShimPath)...")
+            self.appendLog("launcher", "Waiting for a matching app shim in \(search.applications.path) for \(profileDir.path)...")
 
             // Poll for the shim to appear with a valid code signature (max ~20s)
-            var found = false
+            var found: URL?
             for _ in 0..<40 {
                 if self.isBrowserStackStopRequested { return }
-                if fm.fileExists(atPath: shimCodeSignature) {
-                    found = true
-                    break
-                }
+                found = search.find(for: profileDir)
+                if found != nil { break }
                 Thread.sleep(forTimeInterval: 0.5)
                 // If Chrome died, abort
                 if !self.chromeRunning { break }
             }
 
-            guard found else {
-                self.appendLog("launcher", "App shim was not created within timeout")
-                return
-            }
-
-            self.appendLog("launcher", "App shim found, moving to \(shimApp.path)")
-
-            // Create shims directory
-            try? fm.createDirectory(at: shimApp.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-            // Require profile ownership before moving a globally generated shim.
-            let systemShimPlist = URL(fileURLWithPath: systemShimPath).appendingPathComponent("Contents/Info.plist")
-            guard let plistData = try? Data(contentsOf: systemShimPlist),
-                  let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-                  let shimUserDataDir = plist["CrAppModeUserDataDir"] as? String,
-                  (BrowserProcessOwnership.normalizedPath(URL(fileURLWithPath: shimUserDataDir))
-                    == BrowserProcessOwnership.normalizedPath(profileDir)
-                    || BrowserProcessOwnership.contains(shimUserDataDir, in: profileDir)) else {
-                self.appendLog("launcher", "App shim profile ownership could not be verified, skipping")
+            guard let found else {
+                self.appendLog("launcher", "No unique matching Xe Computer app shim found for \(profileDir.path) within timeout")
                 return
             }
 
             // Move shim to our managed location
             do {
-                try fm.moveItem(atPath: systemShimPath, toPath: shimApp.path)
+                try fm.createDirectory(at: shimApp.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: found, to: shimApp)
+                self.appendLog("launcher", "Moved app shim from \(found.path) to \(shimApp.path)")
             } catch {
                 self.appendLog("launcher", "Failed to move app shim: \(error.localizedDescription)")
                 return
@@ -261,37 +250,21 @@ extension ExternalState {
             self.closeFinderWindowsContaining(["Helium Apps", "Chromium Apps", "Chrome Canary Apps"])
 
             // Stop Chrome
-            self.appendLog("launcher", "Stopping Chrome for Preferences.json refresh...")
-            self.stopChrome()
+            self.appendLog("launcher", "Stopping Chrome after shim provisioning...")
+            guard self.stopChrome() else { return }
 
             // Wait a moment for Chrome to fully exit
             Thread.sleep(forTimeInterval: 1.0)
 
-            // Copy Preferences.json over the profile's Default/Preferences
-            let defaultDir = profileDir.appendingPathComponent("Default", isDirectory: true)
-            try? fm.createDirectory(at: defaultDir, withIntermediateDirectories: true)
-            let destPrefs = defaultDir.appendingPathComponent("Preferences")
-            if let bundlePrefs = Bundle.main.resourceURL?.appendingPathComponent("Preferences.json"),
-               fm.fileExists(atPath: bundlePrefs.path) {
-                try? fm.removeItem(at: destPrefs)
-                do {
-                    try fm.copyItem(at: bundlePrefs, to: destPrefs)
-                    self.appendLog("launcher", "Copied Preferences.json to \(destPrefs.path)")
-                } catch {
-                    self.appendLog("launcher", "Failed to copy Preferences.json: \(error.localizedDescription)")
-                }
-            }
-
-            // Copy Local State over the profile's Local State
-            if let bundleLocalState = Bundle.main.resourceURL?.appendingPathComponent("Local State"),
-               fm.fileExists(atPath: bundleLocalState.path) {
-                let destLocalState = profileDir.appendingPathComponent("Local State")
-                try? fm.removeItem(at: destLocalState)
-                do {
-                    try fm.copyItem(at: bundleLocalState, to: destLocalState)
-                    self.appendLog("launcher", "Copied Local State to \(destLocalState.path)")
-                } catch {
-                    self.appendLog("launcher", "Failed to copy Local State: \(error.localizedDescription)")
+            // Never replace Preferences or Local State when recovering an existing profile's shim.
+            if newProfile, let resources = Bundle.main.resourceURL {
+                for (template, destination) in [("Preferences.json", "Default/Preferences"), ("Local State", "Local State")] {
+                    do {
+                        let data = try Data(contentsOf: resources.appendingPathComponent(template))
+                        try data.write(to: profileDir.appendingPathComponent(destination), options: .atomic)
+                    } catch {
+                        self.appendLog("launcher", "Failed to refresh \(destination): \(error.localizedDescription)")
+                    }
                 }
             }
 
